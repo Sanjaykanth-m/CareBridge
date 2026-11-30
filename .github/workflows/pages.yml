@@ -1,0 +1,72 @@
+name: Deploy CareBridge demo to GitHub Pages
+
+"on":
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - public/**
+      - .github/workflows/pages.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: carebridge-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Stage the key-free browser demo
+        run: |
+          mkdir -p "$RUNNER_TEMP/carebridge-pages"
+          cp -R public/. "$RUNNER_TEMP/carebridge-pages/"
+          cd "$RUNNER_TEMP/carebridge-pages"
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          index = Path("index.html")
+          html = index.read_text(encoding="utf-8")
+          html = html.replace('href="/styles.css"', 'href="./styles.css"')
+          html = html.replace('src="/app.js"', 'src="./app.js"')
+          html = html.replace('href="/"', 'href="./"')
+          index.write_text(html, encoding="utf-8")
+
+          app = Path("app.js")
+          script = app.read_text(encoding="utf-8")
+          script = script.replace("request('/api/config')", "request('./api-config.json')")
+          app.write_text(script, encoding="utf-8")
+
+          config = {"live": False, "languages": [], "textLanguages": [],
+                    "maxRecordingSeconds": 30, "transcriptionProvider": "local",
+                    "speechProvider": "local"}
+          Path("api-config.json").write_text(json.dumps(config) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload website artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/carebridge-pages
+
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
