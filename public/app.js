@@ -1,4 +1,4 @@
-import { LANGUAGES, SCENARIOS } from './scenario.js';
+import { LANGUAGES } from './scenario.js';
 import { ClinicRecorder } from './audio.js';
 import { browserVisitAvailable, prepareTranslation, translateOnDevice } from './browser-voice.js';
 import { prepareLocalTranscription, transcribeLocally } from './local-transcription.js';
@@ -11,7 +11,7 @@ import { splitRecording, splitTurnText } from './long-turn.js';
 import { downloadVisitSummary, formatVisitSummary, shareVisitSummary } from './visit-summary-export.js';
 
 const $ = (id) => document.getElementById(id);
-const role = { therapist: 'Therapist', parent: 'Parent' };
+const speakers = ['therapist', 'parent'];
 const defaultPair = { therapist: 'en-IN', parent: 'ta-IN' };
 const visitLanguages = ['en-IN', 'hi-IN', 'ta-IN', 'kn-IN'];
 const captureMessages = {
@@ -21,7 +21,6 @@ const captureMessages = {
   microphone_unavailable: 'micUnavailable',
   recording_distorted: 'recordingDistorted',
 };
-let scenario = SCENARIOS.find((item) => item.id === 'tamil') ?? SCENARIOS[0];
 let config = {
   live: false, languages: [], textLanguages: [], maxRecordingSeconds: 30,
   transcriptionProvider: 'local', speechProvider: 'local',
@@ -36,9 +35,7 @@ let setupRevision = 0;
 const browserVoice = browserVisitAvailable();
 let screen = 'conversation';
 let turns = [];
-let index = 0;
 let draft = null;
-let recovered = new Set();
 let feedback = null;
 let approved = false;
 let finalReview = false;
@@ -157,7 +154,7 @@ async function getSpeechStream(text, language, signal) {
   throw new Error(error?.error || 'The voice service could not stream this audio.');
 }
 
-async function speak(text, language, url, voice = mode === 'live' ? speechProvider : 'local',
+async function speak(text, language, url, voice = speechProvider,
   isTranslation = false, stream = false) {
   if (recorder || busy) return;
   const unlock = enableSound();
@@ -202,7 +199,7 @@ async function speak(text, language, url, voice = mode === 'live' ? speechProvid
       }
     }
     if (isTranslation && playback === current) {
-      message(mode === 'live' ? '' : `${name} translation played. Tap Replay to listen again.`);
+      message('');
     }
     if (summaryStatus && playback === current) summaryStatus.textContent = '';
     return playback === current;
@@ -211,10 +208,10 @@ async function speak(text, language, url, voice = mode === 'live' ? speechProvid
       if (screen === 'review' && $('review-status')) {
         $('review-status').lang = 'en';
         $('review-status').textContent = error.message;
-      } else if (isTranslation && mode === 'live') {
+      } else if (isTranslation) {
         message(visitCopy(language).replayOrReply, true, language);
       } else {
-        message(isTranslation ? `${name} audio did not play. ${error.message} Tap Replay to retry.` : error.message, true);
+        message(error.message, true);
       }
     }
   } finally {
@@ -228,7 +225,7 @@ async function speak(text, language, url, voice = mode === 'live' ? speechProvid
 }
 
 async function speakTranslation(turn, stream = false) {
-  const completed = await speak(turn.translation, turn.targetLang, turn.audio?.translation, undefined, true, stream);
+  const completed = await speak(turn.translation, turn.targetLang, undefined, undefined, true, stream);
   if (completed && handoff?.turn === turn && !handoff.ready) {
     handoff.ready = true;
     renderControls();
@@ -245,27 +242,17 @@ function stopAudio() {
   renderControls();
 }
 
-function displayLanguages() {
-  $('scenario-picker').value = scenario.id;
-  $('scenario-picker').disabled = mode !== 'demo';
-  $('scenario-control').hidden = mode !== 'demo';
-  $('mode-badge').hidden = mode === 'ready';
-  $('mode-badge').lastChild.textContent = mode === 'demo' ? ' Practice visit' : ' Live visit';
-}
-
 function renderLog(scroll = false) {
   const log = $('conversation-log');
   log.replaceChildren();
   if (!turns.length) {
-    log.append(element('p', 'empty-state', mode === 'demo'
-      ? 'This practice visit uses fictional speech. Tap Therapist speaks to begin.'
-      : 'Confirmed translations will appear here.'));
+    log.append(element('p', 'empty-state', 'Confirmed translations will appear here.'));
   }
   for (const [position, turn] of turns.entries()) {
     const card = element('article', `turn ${turn.speaker}`);
     card.id = `turn-${position}`;
-    const heading = element('h3', '', mode === 'live' ? roleLabel(turn.speaker) : role[turn.speaker]);
-    heading.lang = mode === 'live' ? turn.sourceLang : 'en';
+    const heading = element('h3', '', roleLabel(turn.speaker));
+    heading.lang = turn.sourceLang;
     card.append(heading);
     const pair = element('div', 'turn-text');
     const original = element('div');
@@ -282,14 +269,14 @@ function renderLog(scroll = false) {
     result.append(translatedText);
     pair.append(original, result);
     card.append(pair);
-    const replay = button(mode === 'live' ? visitCopy(turn.targetLang).replay : 'Replay translation',
+    const replay = button(visitCopy(turn.targetLang).replay,
       () => speakTranslation(turn), { variant: 'ghost' });
-    replay.lang = mode === 'live' ? turn.targetLang : 'en';
+    replay.lang = turn.targetLang;
     card.append(replay);
     if (turn.recording) {
       card.append(button('Replay original', () => speak(turn.source, turn.sourceLang, turn.recording), { variant: 'ghost' }));
     }
-    if (mode === 'live') card.append(button('Edit turn', () => startCorrection(turn, position), { variant: 'ghost' }));
+    card.append(button('Edit turn', () => startCorrection(turn, position), { variant: 'ghost' }));
     log.append(card);
   }
   if (scroll) log.scrollTop = log.scrollHeight;
@@ -303,13 +290,12 @@ function renderDraft() {
   if (hidden) return;
   const sourceLang = languages[draft.speaker];
   const copy = copyFor(draft.speaker);
-  const localized = mode === 'live';
-  panel.lang = localized ? sourceLang : 'en';
+  panel.lang = sourceLang;
   const body = element('p', '', draft.text || 'No transcript yet.');
   body.lang = sourceLang;
   body.dir = 'auto';
   const heading = draft.editing ? (draft.text ? copy.editTranscript : copy.sayOrType) : copy.confirmPrompt;
-  panel.append(element('h3', '', localized ? heading : `${role[draft.speaker]} · Is that what you meant?`));
+  panel.append(element('h3', '', heading));
   if (!draft.editing) panel.append(body);
   const actions = element('div', 'action-row');
   if (draft.editing) {
@@ -322,7 +308,7 @@ function renderDraft() {
     area.rows = 3;
     area.readOnly = locked;
     area.setAttribute('aria-label', copy.editTranscript);
-    if (localized) panel.append(element('p', 'edit-hint', copy.editDictationHint));
+    panel.append(element('p', 'edit-hint', copy.editDictationHint));
     panel.append(area);
     if (dictating) {
       const recording = element('div', 'edit-dictation');
@@ -332,7 +318,7 @@ function renderDraft() {
       recording.append(caption, controls);
       panel.append(recording);
     }
-    const save = button(localized ? copy.saveCorrection : 'Save edit', () => {
+    const save = button(copy.saveCorrection, () => {
       if (draft !== editing || busy || recorder) return;
       const value = area.value.trim();
       if (!value) return;
@@ -349,7 +335,7 @@ function renderDraft() {
       save.disabled = locked || !area.value.trim();
     });
     actions.append(save);
-    if (localized && !dictating) {
+    if (!dictating) {
       const dictate = button(copy.dictateEdit, () => startRecording(editing.speaker, { editTarget: editing }), {
         variant: 'dictation-button', disabled: locked,
       });
@@ -362,7 +348,7 @@ function renderDraft() {
         actions.append(button(copy.recordingChunkRetry, retryTranscription, { disabled: locked }));
       }
     }
-    actions.append(button(localized ? copy.cancel : 'Cancel', () => {
+    actions.append(button(copy.cancel, () => {
       if (draft !== editing || busy || recorder) return;
       if (retryCapture?.editTarget === draft) retryCapture = null;
       delete draft.editText;
@@ -374,19 +360,19 @@ function renderDraft() {
     }, { variant: 'ghost', disabled: locked }));
     if (!locked) requestAnimationFrame(() => area.focus());
   } else {
-    actions.append(button(localized ? copy.confirm : 'Yes, confirm', confirmTurn, { variant: 'primary', disabled: busy || !draft.text }));
-    actions.append(button(localized ? copy.edit : draft.bad ? 'Edit the age' : 'Edit', changeDraft, { disabled: busy }));
+    actions.append(button(copy.confirm, confirmTurn, { variant: 'primary', disabled: busy || !draft.text }));
+    actions.append(button(copy.edit, changeDraft, { disabled: busy }));
     if (draft.recording) actions.append(button(copy.replayRecording,
       () => speak(draft.text, sourceLang, draft.recording), { variant: 'ghost' }));
-    actions.append(button(localized ? copy.repeat : 'Say it again', repeatDraft, { variant: 'ghost', disabled: busy }));
+    actions.append(button(copy.repeat, repeatDraft, { variant: 'ghost', disabled: busy }));
   }
   panel.append(actions);
   updateRecordingClock();
 }
 
-function recordAction(glyph, label, action, { disabled = false, emphasis = '', accessibleLabel = label } = {}) {
+function recordAction(glyph, label, action, { disabled = false, emphasis = '' } = {}) {
   const node = button(label, action, { variant: `record-action ${emphasis}`, disabled });
-  node.setAttribute('aria-label', accessibleLabel);
+  node.setAttribute('aria-label', label);
   const icon = element('span', 'record-action-icon');
   icon.append(element('span', `${glyph}-glyph`));
   icon.setAttribute('aria-hidden', 'true');
@@ -417,7 +403,6 @@ function renderControls() {
   const tools = $('composer-tools');
   controls.replaceChildren();
   tools.replaceChildren();
-  const fixture = scenario.turns[index];
   const nextSpeaker = handoff?.ready && !busy && !playing && !recorder && !draft
     ? opposite(handoff.turn.speaker) : null;
   const nextCopy = nextSpeaker ? copyFor(nextSpeaker) : null;
@@ -429,16 +414,15 @@ function renderControls() {
     ? `${roleLabel(nextSpeaker)}. ${nextCopy.yourTurn}. ${nextCopy.tapMicToReply}`
     : recordingSpeaker ? copyFor(recordingSpeaker)[recorder.paused ? 'recordingPaused' : 'listening']
     : busy ? 'Processing speech…' : playing ? (audioStarted ? 'Playing audio…' : 'Preparing audio…')
-    : mode === 'demo' && !fixture ? 'Conversation complete'
-    : mode === 'demo' ? `${role[fixture.speaker]}’s turn` : 'Tap the mic to start speaking. Tap Stop when you finish.';
-  for (const speaker of Object.keys(role)) {
+    : 'Tap the mic to start speaking. Tap Stop when you finish.';
+  for (const speaker of speakers) {
     const copy = copyFor(speaker);
-    const label = mode === 'live' ? roleLabel(speaker) : role[speaker];
+    const label = roleLabel(speaker);
     const active = recordingSpeaker === speaker && !recorder.editTarget;
     const next = nextSpeaker === speaker;
     const item = element('section', ['mic', speaker, next && 'next-speaker', active && 'recording',
       active && recorder.paused && 'paused'].filter(Boolean).join(' '));
-    item.lang = mode === 'live' ? languages[speaker] : 'en';
+    item.lang = languages[speaker];
     item.setAttribute('aria-label', label);
     const lang = languageInfo(languages[speaker]);
     const caption = element('div', 'mic-caption');
@@ -448,15 +432,12 @@ function renderControls() {
     if (active) {
       appendRecordingControls(caption, actions, copy);
     } else {
-      caption.append(element('small', '', next ? copy.tapMicToReply : mode === 'live' ? lang.native : lang.name));
-      const disabled = busy || playing || Boolean(recorder) || Boolean(draft)
-        || (mode === 'demo' && fixture?.speaker !== speaker);
-      actions.append(recordAction('mic', mode === 'demo' ? 'Start recording' : copy.startRecording,
-        () => mode === 'demo' ? demoCapture() : startRecording(speaker), {
-          disabled,
-          emphasis: 'record-start',
-          accessibleLabel: mode === 'demo' ? `${role[speaker]} speaks` : copy.startRecording,
-        }));
+      caption.append(element('small', '', next ? copy.tapMicToReply : lang.native));
+      const disabled = busy || playing || Boolean(recorder) || Boolean(draft);
+      actions.append(recordAction('mic', copy.startRecording, () => startRecording(speaker), {
+        disabled,
+        emphasis: 'record-start',
+      }));
     }
     item.append(caption, actions);
     controls.append(item);
@@ -467,7 +448,7 @@ function renderControls() {
     const fallback = element('details', 'text-fallback');
     const actions = element('div', 'action-row');
     fallback.append(element('summary', '', 'Type instead'), actions);
-    for (const speaker of Object.keys(role)) {
+    for (const speaker of speakers) {
       const type = button(roleLabel(speaker), () => startText(speaker));
       type.lang = languages[speaker];
       actions.append(type);
@@ -496,39 +477,11 @@ function renderControls() {
   for (const action of document.querySelectorAll('.summary-mics button')) action.disabled = playing;
 }
 
-function demoCapture() {
-  if (draft || busy || playing) return;
-  const fixture = scenario.turns[index];
-  if (!fixture) return;
-  if (fixture.noise && !recovered.has(index)) {
-    recovered.add(index);
-    message('I couldn’t hear clearly. Move closer and speak one at a time. Try the parent’s microphone again.', true);
-    const language = languages[fixture.speaker];
-    const retryPrompt = language === 'hi-IN' ? 'आवाज़ साफ़ नहीं आई। पास आकर फिर से बोलिए।'
-      : 'குரல் தெளிவாகக் கேட்கவில்லை. அருகில் வந்து மீண்டும் பேசுங்கள்.';
-    speak(retryPrompt, language, scenario.audio?.noise);
-    return;
-  }
-  const bad = Boolean(fixture.misheard && !recovered.has(index));
-  draft = { speaker: fixture.speaker, text: bad ? fixture.misheard : fixture.source, fixture, bad };
-  message(bad ? 'Demo: the transcript got the age wrong. Correct it before sending.' : 'Review what the app heard.');
-  renderDraft();
-  speak(draft.text, languages[draft.speaker], bad ? fixture.audio?.misheard : fixture.audio?.source);
-}
-
 function changeDraft() {
   if (!draft || busy || recorder) return;
   haltAudio();
-  if (mode === 'demo') {
-    recovered.add(index);
-    draft.text = draft.fixture.source;
-    draft.bad = false;
-    message('Age corrected. Check the updated transcript before sending.');
-    speak(draft.text, languages[draft.speaker], draft.fixture.audio?.source);
-  } else {
-    draft.editing = true;
-    renderControls();
-  }
+  draft.editing = true;
+  renderControls();
   renderDraft();
 }
 
@@ -539,11 +492,7 @@ function releaseRecording(url) {
 function repeatDraft() {
   if (!draft || busy || recorder) return;
   haltAudio();
-  if (mode === 'live') return startRecording(draft.speaker, { repeatTarget: draft });
-  releaseRecording(draft.recording);
-  draft = null;
-  renderDraft();
-  demoCapture();
+  startRecording(draft.speaker, { repeatTarget: draft });
 }
 
 function startText(speaker, originalIndex) {
@@ -861,11 +810,6 @@ async function confirmTurn() {
   haltAudio();
   const current = draft;
   const run = session;
-  if (current.bad) {
-    message('This sample has a misheard age. Use Edit the age before sending.', true);
-    renderControls();
-    return;
-  }
   busy = true;
   message('Preparing the translation…');
   renderControls();
@@ -873,7 +817,7 @@ async function confirmTurn() {
   const sourceLang = languages[current.speaker];
   const targetLang = languages[opposite(current.speaker)];
   try {
-    const translation = mode === 'demo' ? current.fixture.translation : await translateText(current.text, sourceLang, targetLang);
+    const translation = await translateText(current.text, sourceLang, targetLang);
     if (run !== session) return;
     if (!translation?.trim()) throw new Error('The service returned an empty translation.');
     const previous = current.originalIndex == null ? null : turns[current.originalIndex];
@@ -884,7 +828,6 @@ async function confirmTurn() {
       source: current.text,
       translation,
       recording: current.recording ?? previous?.recording,
-      audio: current.fixture?.audio,
     };
     if (current.originalIndex != null) {
       if (previous?.recording !== turn.recording) releaseRecording(previous?.recording);
@@ -892,8 +835,7 @@ async function confirmTurn() {
     } else {
       turns.push(turn);
     }
-    if (mode === 'demo') index++;
-    if (mode === 'live') handoff = { turn, ready: false };
+    handoff = { turn, ready: false };
     approved = false;
     retryCapture = null;
     parentSummaryVisible = false;
@@ -953,8 +895,7 @@ function summaryDocument(language) {
   const title = `CareBridge · ${copy.summaryTitle}`;
   const { sections } = summaryIn(language);
   const labels = Object.fromEntries(Object.entries(summaryLabels).map(([section, key]) => [section, copy[key]]));
-  const heading = mode === 'demo' ? `${title}\nFictional practice visit` : title;
-  return { title, text: formatVisitSummary({ title: heading, sections, labels }) };
+  return { title, text: formatVisitSummary({ title, sections, labels }) };
 }
 
 function downloadSummary() {
@@ -1067,7 +1008,7 @@ function renderReview() {
       if (finalReview) view.append(element('p', 'mini', 'An unconfirmed turn is still open.'));
       mics.append(button('Return to unconfirmed turn', () => showScreen('conversation')));
     } else {
-      for (const speaker of Object.keys(role)) {
+      for (const speaker of speakers) {
         const copy = copyFor(speaker);
         const voice = button(`${copy.summaryAdd} · ${roleLabel(speaker)}`, () => addToSummary(speaker));
         voice.lang = languages[speaker];
@@ -1115,6 +1056,7 @@ function showScreen(next) {
   if (next === 'review') summarySpeaker = null;
   screen = next;
   $('visit-start').hidden = mode !== 'ready';
+  $('mode-badge').hidden = mode === 'ready';
   $('workspace-header').hidden = mode === 'ready';
   $('conversation-screen').hidden = mode === 'ready' || screen !== 'conversation';
   $('review-screen').hidden = mode === 'ready' || screen !== 'review';
@@ -1149,13 +1091,10 @@ function reset() {
   parentSummaryVisible = false;
   summarySpeaker = null;
   handoff = null;
-  index = 0;
-  recovered = new Set();
   message('');
   voiceSetupMessage('');
   $('review-screen').replaceChildren();
   showScreen('conversation');
-  displayLanguages();
   renderLog();
   renderDraft();
   renderControls();
@@ -1191,8 +1130,8 @@ function updateSettings() {
     secondNote.lang = pair.parent;
     consent.append(secondNote);
   }
-  $('config-status').textContent = config.live || browserVoice ? ''
-    : 'Open CareBridge in desktop Chrome or connect the clinic voice service to start a live visit.';
+  const readiness = liveAvailable() ? '' : 'Live visits on this link require desktop Chrome.';
+  $('config-status').textContent = readiness;
   const instructions = $('instruction-buttons');
   instructions.replaceChildren();
   for (const language of new Set(Object.values(pair))) {
@@ -1204,37 +1143,13 @@ function updateSettings() {
   }
   $('apply-setup').textContent = starting ? 'Preparing translation…' : 'Start live visit';
   $('apply-setup').disabled = starting || !liveAvailable() || !$('consent').checked;
-  $('visit-readiness').textContent = liveAvailable() ? ''
-    : 'For a live visit, use desktop Chrome or connect a clinic voice service.';
+  $('visit-readiness').textContent = readiness;
 }
-
-for (const item of SCENARIOS) {
-  const option = element('option', '', item.name);
-  option.value = item.id;
-  $('scenario-picker').append(option);
-}
-
-$('scenario-picker').addEventListener('change', () => {
-  const choice = SCENARIOS.find((item) => item.id === $('scenario-picker').value);
-  if (!choice || (turns.length && !confirm('Switching scenarios clears the current conversation. Continue?'))) {
-    $('scenario-picker').value = scenario.id;
-    return;
-  }
-  scenario = choice;
-  languages = { therapist: scenario.therapistLang, parent: scenario.parentLang };
-  reset();
-});
 
 $('start-visit').addEventListener('click', () => {
   $('consent').checked = false;
   updateSettings();
   $('setup-dialog').showModal();
-});
-$('start-demo').addEventListener('click', () => {
-  mode = 'demo';
-  provider = '';
-  languages = { therapist: scenario.therapistLang, parent: scenario.parentLang };
-  reset();
 });
 $('close-setup').addEventListener('click', () => $('setup-dialog').close());
 $('setup-dialog').addEventListener('close', () => {
