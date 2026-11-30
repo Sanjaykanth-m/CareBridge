@@ -41,8 +41,9 @@
       </section>
       <div class="workspace-header" id="workspace-header" hidden>
         <div class="tabs">
-          <button class="tab active" id="conversation-tab" type="button" aria-pressed="true">Conversation</button>
-          <button class="tab" id="review-tab" type="button" aria-pressed="false">Conversation summary</button>
+          <button class="tab active" id="conversation-tab" type="button" aria-controls="conversation-screen" aria-pressed="true">Conversation</button>
+          <button class="tab" id="review-tab" type="button" aria-controls="review-screen" aria-pressed="false">Summary</button>
+          <button class="tab" id="transcript-tab" type="button" aria-controls="transcript-screen" aria-pressed="false">Transcript</button>
         </div>
         <button class="button ghost end-button" id="end-session" type="button">End visit</button>
       </div>
@@ -63,6 +64,7 @@
         <div id="conversation-log" class="conversation-log" aria-label="Confirmed translations"></div>
       </div>
       <div id="review-screen" class="review" hidden></div>
+      <div id="transcript-screen" class="review" hidden></div>
     </section>
     <footer>Use the two microphones for adult speakers only.</footer>
   </main>

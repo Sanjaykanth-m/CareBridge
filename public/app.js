@@ -114,6 +114,12 @@ function beginAudio() {
   return playback;
 }
 
+function reviewAudioStatus() {
+  if (screen === 'review') return $('review-status');
+  if (screen === 'transcript') return $('transcript-status');
+  return null;
+}
+
 const speechClipKey = (text, language, voice) => JSON.stringify([voice, language, text]);
 
 function cacheSpeechClip(key, bytes) {
@@ -161,7 +167,7 @@ async function speak(text, language, url, voice = speechProvider,
   const current = beginAudio();
   const { signal } = current;
   const name = languageName(language);
-  const summaryStatus = screen === 'review' ? $('review-status') : null;
+  const summaryStatus = reviewAudioStatus();
   playing = true;
   if (summaryStatus) {
     summaryStatus.lang = 'en';
@@ -205,9 +211,9 @@ async function speak(text, language, url, voice = speechProvider,
     return playback === current;
   } catch (error) {
     if (playback === current && !signal.aborted) {
-      if (screen === 'review' && $('review-status')) {
-        $('review-status').lang = 'en';
-        $('review-status').textContent = error.message;
+      if (summaryStatus) {
+        summaryStatus.lang = 'en';
+        summaryStatus.textContent = error.message;
       } else if (isTranslation) {
         message(visitCopy(language).replayOrReply, true, language);
       } else {
@@ -235,7 +241,8 @@ async function speakTranslation(turn, stream = false) {
 
 function stopAudio() {
   haltAudio();
-  if (screen === 'review' && $('review-status')) $('review-status').textContent = '';
+  const status = reviewAudioStatus();
+  if (status) status.textContent = '';
   if (feedback?.text.startsWith('Playing the ') || feedback?.text.includes(' Preparing ')) {
     message('Playback stopped. Tap Replay to listen again.');
   }
@@ -472,6 +479,8 @@ function renderControls() {
   }
   const stop = $('stop-summary');
   if (stop) stop.hidden = !playing;
+  const stopTranscript = $('stop-transcript');
+  if (stopTranscript) stopTranscript.hidden = !playing;
   const listen = $('play-summary');
   if (listen) listen.disabled = playing;
   for (const action of document.querySelectorAll('.summary-mics button')) action.disabled = playing;
@@ -866,7 +875,15 @@ async function confirmTurn() {
   }
 }
 
-const summaryLabels = { family: 'summaryFamily', clinician: 'summaryClinician', questions: 'summaryQuestions' };
+const previewSummaryLabels = { family: 'summaryFamily', clinician: 'summaryClinician', questions: 'summaryQuestions' };
+const detailedSummaryLabels = {
+  family: 'visitConcerns', history: 'visitHistory', dailyLife: 'visitDailyLife',
+  clinician: 'visitGuidance', questions: 'summaryQuestions', nextSteps: 'visitFollowUp',
+};
+
+function summaryLabel(key, copy) {
+  return copy[(finalReview ? detailedSummaryLabels : previewSummaryLabels)[key]];
+}
 
 function summaryIn(language) {
   return finalReview ? buildDetailedVisitSummary(turns, language) : buildConversationSummary(turns, language);
@@ -875,9 +892,9 @@ function summaryIn(language) {
 function patientReadback() {
   const { sections } = summaryIn(languages.parent);
   const copy = copyFor('parent');
-  const headings = { family: copy.summarySpokenFamily, clinician: copy.summarySpokenClinician, questions: `${copy.summaryQuestions}.` };
+  const previewHeadings = { family: copy.summarySpokenFamily, clinician: copy.summarySpokenClinician };
   const content = sections.filter(({ key }) => finalReview || key !== 'questions').flatMap(({ key, items }) => [
-    headings[key],
+    finalReview ? `${summaryLabel(key, copy)}.` : previewHeadings[key],
     ...items.map(({ text }) => /[.!?।！？؟]["”’]?$/.test(text) ? text : `${text}.`),
   ]);
   return content.length ? [copy.summaryIntro, ...content, copy.finalCheck].join('\n') : '';
@@ -894,7 +911,7 @@ function summaryDocument(language) {
   const copy = visitCopy(language);
   const title = `CareBridge · ${copy.summaryTitle}`;
   const { sections } = summaryIn(language);
-  const labels = Object.fromEntries(Object.entries(summaryLabels).map(([section, key]) => [section, copy[key]]));
+  const labels = Object.fromEntries(sections.map(({ key }) => [key, summaryLabel(key, copy)]));
   return { title, text: formatVisitSummary({ title, sections, labels }) };
 }
 
@@ -924,10 +941,12 @@ async function shareSummary(control, status, fallback) {
 }
 
 function openSource(position) {
-  showScreen('conversation');
-  const card = $(`turn-${position}`);
+  showScreen('transcript');
+  const card = $(`transcript-turn-${position}`);
   if (card) {
     card.tabIndex = -1;
+    const translation = card.querySelector('details');
+    if (translation && turns[position].sourceLang !== languages.therapist) translation.open = true;
     card.focus();
     card.scrollIntoView({ block: 'nearest' });
   }
@@ -943,34 +962,69 @@ function addToSummary(speaker) {
 
 function renderReview() {
   const view = $('review-screen');
-  const title = element('h2', '', finalReview ? 'Detailed visit summary' : 'Conversation summary');
+  const header = element('header', 'visit-review-header');
+  const title = element('h2', 'review-heading', finalReview ? 'Visit summary' : 'Conversation summary');
   title.id = 'review-title';
   title.tabIndex = -1;
-  view.replaceChildren(title);
+  const intro = element('div');
+  intro.append(title, element('p', 'review-meta', finalReview
+    ? 'Review the details before sharing with the patient.'
+    : 'The summary updates as you confirm each turn.'));
+  header.append(intro);
+  const badge = element('span', 'review-chip', approved ? 'Approved' : 'Draft');
+  if (finalReview && turns.length) header.append(badge);
+  const body = element('div', 'review-body');
+  view.replaceChildren(header, body);
   const finish = finalReview ? button('Finish and clear visit', confirmClearVisit, { variant: 'ghost' }) : null;
   if (!turns.length) {
-    view.append(element('p', 'mini', 'Confirm a turn in the conversation to start the summary.'),
+    body.append(element('p', 'transcript-empty', 'Confirm a turn to start the summary.'),
       button('Back to conversation', () => showScreen('conversation'), { variant: 'primary' }));
-    if (finish) view.append(finish);
+    if (finish) body.append(finish);
     return;
   }
   const { sections, omittedCount } = summaryIn(languages.therapist);
-  view.append(element('p', 'mini', sections.length
-    ? 'Built from both speakers’ confirmed turns. Review it together before approving.'
-    : 'Confirm a short turn with visit details to include it in the summary.'));
+  const copy = copyFor('therapist');
+  for (const { key, items } of sections) {
+    const collapsible = key === 'questions' && !finalReview;
+    const block = element(collapsible ? 'details' : 'section', 'review-section');
+    const label = element(collapsible ? 'summary' : 'h3', 'review-section-heading', summaryLabel(key, copy));
+    label.lang = languages.therapist;
+    const list = element('ul', 'review-items');
+    for (const { text, position, lang } of items) {
+      const item = element('li', 'review-item');
+      const excerpt = element('p', '', text);
+      excerpt.lang = lang;
+      excerpt.dir = 'auto';
+      const source = button(`Turn ${position + 1}`, () => openSource(position), { variant: 'ghost review-source' });
+      source.setAttribute('aria-label', `View source turn ${position + 1} in transcript`);
+      item.append(excerpt, source);
+      list.append(item);
+    }
+    block.append(label, list);
+    body.append(block);
+  }
+  if (!sections.length) body.append(element('p', 'transcript-empty', 'The summary appears once a confirmed turn contains visit details.'));
+  const showExcerptNote = !finalReview && sections.length && (omittedCount || sections.some(
+    ({ items }) => items.some(({ excerpt }) => excerpt)));
+  if (showExcerptNote) body.append(element('p', 'review-meta', 'Open Transcript for the full conversation.'));
+
+  const actions = element('div', 'review-actions');
+  const mainActions = element('div', 'action-row review-primary-actions');
+  const otherActions = element('div', 'action-row review-secondary-actions summary-mics');
+  actions.append(mainActions, otherActions);
+  view.append(actions);
   const readback = patientReadback();
   if (readback) {
     const parent = copyFor('parent');
-    const audioActions = element('div', 'action-row');
     const play = button(`${parent.summaryListen} · ${languageInfo(languages.parent).native}`,
-      () => presentSummary(readback), { variant: 'primary' });
+      () => presentSummary(readback));
     play.id = 'play-summary';
     play.lang = languages.parent;
     const stop = button(parent.stopAudio, stopAudio, { variant: 'ghost' });
     stop.id = 'stop-summary';
     stop.lang = languages.parent;
     stop.hidden = true;
-    audioActions.append(play, stop);
+    mainActions.append(play, stop);
     const preview = element('p', 'summary-preview', readback);
     preview.id = 'summary-preview';
     preview.lang = languages.parent;
@@ -978,53 +1032,23 @@ function renderReview() {
     const status = element('p', 'mini summary-status');
     status.id = 'review-status';
     status.setAttribute('role', 'status');
-    view.append(audioActions, status, preview);
+    actions.append(status, preview);
   }
-  for (const { key, items } of sections) {
-    const collapsible = key === 'questions' && !finalReview;
-    const block = element(collapsible ? 'details' : 'section', 'summary-section');
-    const label = element(collapsible ? 'summary' : 'h3', '', copyFor('therapist')[summaryLabels[key]]);
-    label.lang = languages.therapist;
-    const list = element('ul', 'summary-items');
-    for (const { text, position, lang } of items) {
-      const item = element('li');
-      const excerpt = element('p', '', text);
-      excerpt.lang = lang;
-      item.append(excerpt, button(`View source turn ${position + 1}`, () => openSource(position), { variant: 'ghost' }));
-      list.append(item);
-    }
-    block.append(label, list);
-    view.append(block);
-  }
-  const hasExcerpts = sections.some(({ items }) => items.some(({ excerpt }) => excerpt));
-  if ((omittedCount || hasExcerpts) && sections.length) {
-    view.append(element('p', 'mini summary-omissions', hasExcerpts
-      ? 'Long turns are shown as excerpts. Open Conversation for the full exchange.'
-      : 'Open Conversation to review the full exchange.'));
-  }
-  if (mode === 'live') {
-    const mics = element('div', 'action-row summary-mics');
-    if (draft) {
-      if (finalReview) view.append(element('p', 'mini', 'An unconfirmed turn is still open.'));
-      mics.append(button('Return to unconfirmed turn', () => showScreen('conversation')));
-    } else {
-      for (const speaker of speakers) {
-        const copy = copyFor(speaker);
-        const voice = button(`${copy.summaryAdd} · ${roleLabel(speaker)}`, () => addToSummary(speaker));
-        voice.lang = languages[speaker];
-        mics.append(voice);
-      }
-    }
-    view.append(mics);
-    if (sections.length && !draft) {
-      view.append(element('p', 'mini', 'To fix a detail, open its source turn and choose Edit turn.'));
+  const pending = Boolean(draft || retryCapture);
+  if (pending) {
+    otherActions.append(button('Return to conversation to finish the open turn', () => showScreen('conversation')));
+  } else {
+    for (const speaker of speakers) {
+      const speakerCopy = copyFor(speaker);
+      const voice = button(`${speakerCopy.summaryAdd} · ${roleLabel(speaker)}`, () => addToSummary(speaker), { variant: 'ghost' });
+      voice.lang = languages[speaker];
+      otherActions.append(voice);
     }
   }
+  if (finish) otherActions.append(finish);
   if (!sections.length) {
-    if (finish) view.append(finish);
     return;
   }
-  const actions = element('div', 'action-row summary-save');
   const download = button('Download summary', downloadSummary, { disabled: !approved });
   const shareStatus = element('p', 'mini summary-status');
   shareStatus.setAttribute('role', 'status');
@@ -1037,35 +1061,93 @@ function renderReview() {
   const share = finalReview ? button('Share with patient', () => shareSummary(share, shareStatus, fallback), { disabled: !approved }) : null;
   const approve = button(approved ? 'Summary approved' : 'Approve summary', () => {
     approved = true;
+    badge.textContent = 'Approved';
     approve.textContent = 'Summary approved';
     approve.disabled = true;
     download.disabled = false;
     if (share) share.disabled = false;
-  }, { variant: 'primary', disabled: approved });
-  actions.append(approve);
-  if (share) actions.append(share);
-  actions.append(download);
-  if (finish) actions.append(finish);
-  view.append(actions);
-  if (share) view.append(shareStatus, fallback);
+  }, { variant: 'primary', disabled: approved || pending });
+  mainActions.prepend(approve);
+  if (share) mainActions.append(share);
+  mainActions.append(download);
+  if (share) actions.append(shareStatus, fallback);
+}
+
+function renderTranscript() {
+  const view = $('transcript-screen');
+  const header = element('header', 'visit-review-header');
+  const intro = element('div');
+  const title = element('h2', 'review-heading', 'Visit transcript');
+  intro.append(title, element('p', 'review-meta', 'Each speaker’s confirmed words, in conversation order.'));
+  header.append(intro);
+  view.replaceChildren(header);
+  if (!turns.length) {
+    view.append(element('p', 'transcript-empty', 'Confirmed turns will appear here.'));
+    return;
+  }
+  const stop = button('Stop audio', stopAudio);
+  stop.id = 'stop-transcript';
+  stop.hidden = true;
+  const status = element('p', 'mini summary-status');
+  status.id = 'transcript-status';
+  status.setAttribute('role', 'status');
+  const list = element('ol', 'transcript-list');
+  const clinicianCopy = copyFor('therapist');
+  for (const [position, turn] of turns.entries()) {
+    const card = element('li', `transcript-turn ${turn.speaker}`);
+    card.id = `transcript-turn-${position}`;
+    const heading = element('div', 'transcript-turn-header');
+    const role = element('h3', 'transcript-role', clinicianCopy[turn.speaker === 'parent' ? 'patient' : 'clinician']);
+    role.lang = languages.therapist;
+    heading.append(role, element('span', 'transcript-index', `Turn ${position + 1}`));
+    const original = element('div', 'transcript-source');
+    const source = element('p', '', turn.source);
+    source.lang = turn.sourceLang;
+    source.dir = 'auto';
+    original.append(element('span', 'transcript-language', `Original · ${languageName(turn.sourceLang)}`), source);
+    card.append(heading, original);
+    if (turn.sourceLang !== turn.targetLang && turn.translation) {
+      const translation = element('details', 'transcript-translation');
+      const translatedText = element('p', '', turn.translation);
+      translatedText.lang = turn.targetLang;
+      translatedText.dir = 'auto';
+      translation.append(element('summary', 'transcript-language', `${languageName(turn.targetLang)} translation`), translatedText);
+      card.append(translation);
+    }
+    const controls = element('div', 'action-row transcript-actions');
+    if (turn.recording) {
+      controls.append(button('Play recording', () => speak(turn.source, turn.sourceLang, turn.recording), { variant: 'ghost' }));
+    }
+    controls.append(button('Edit turn', () => {
+      if (draft || busy || recorder) return;
+      showScreen('conversation');
+      startCorrection(turn, position);
+      $('draft-panel').querySelector('textarea')?.focus();
+    }, { variant: 'ghost', disabled: Boolean(draft) }));
+    card.append(controls);
+    list.append(card);
+  }
+  view.append(stop, status, list);
 }
 
 function showScreen(next) {
   if (busy || recorder) return;
   haltAudio();
-  if (next === 'review') summarySpeaker = null;
+  if (next !== 'conversation') summarySpeaker = null;
   screen = next;
   $('visit-start').hidden = mode !== 'ready';
   $('mode-badge').hidden = mode === 'ready';
   $('workspace-header').hidden = mode === 'ready';
   $('conversation-screen').hidden = mode === 'ready' || screen !== 'conversation';
   $('review-screen').hidden = mode === 'ready' || screen !== 'review';
-  $('end-session').hidden = finalReview && screen === 'review';
-  for (const name of ['conversation', 'review']) {
+  $('transcript-screen').hidden = mode === 'ready' || screen !== 'transcript';
+  $('end-session').hidden = finalReview && screen !== 'conversation';
+  for (const name of ['conversation', 'review', 'transcript']) {
     $(`${name}-tab`).classList.toggle('active', screen === name);
     $(`${name}-tab`).setAttribute('aria-pressed', String(screen === name));
   }
   if (screen === 'review') renderReview();
+  else if (screen === 'transcript') renderTranscript();
   else renderControls();
 }
 
@@ -1094,6 +1176,7 @@ function reset() {
   message('');
   voiceSetupMessage('');
   $('review-screen').replaceChildren();
+  $('transcript-screen').replaceChildren();
   showScreen('conversation');
   renderLog();
   renderDraft();
@@ -1222,6 +1305,7 @@ $('setup-form').addEventListener('submit', async (event) => {
 });
 $('conversation-tab').addEventListener('click', () => showScreen('conversation'));
 $('review-tab').addEventListener('click', () => showScreen('review'));
+$('transcript-tab').addEventListener('click', () => showScreen('transcript'));
 $('summary-return').lastElementChild.addEventListener('click', () => showScreen('review'));
 function endVisit() {
   mode = 'ready';
