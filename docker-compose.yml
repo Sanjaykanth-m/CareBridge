@@ -1,0 +1,20 @@
+services:
+  carebridge:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
+      ELEVENLABS_API_KEY: "${ELEVENLABS_API_KEY:-}"
+      ELEVENLABS_VOICE_ID: "${ELEVENLABS_VOICE_ID:-}"
+      ELEVENLABS_VOICE_ID_EN: "${ELEVENLABS_VOICE_ID_EN:-}"
+      ELEVENLABS_VOICE_ID_HI: "${ELEVENLABS_VOICE_ID_HI:-}"
+      ELEVENLABS_VOICE_ID_TA: "${ELEVENLABS_VOICE_ID_TA:-}"
+      ELEVENLABS_VOICE_ID_KN: "${ELEVENLABS_VOICE_ID_KN:-}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
