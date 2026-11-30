@@ -76,9 +76,6 @@ textarea { resize: vertical; }
 .turn-title { font-size: clamp(24px, 3.1vw, 32px); font-weight: 760; letter-spacing: -.04em; }
 .turn-status { color: var(--muted); font-size: 14px; margin: 3px 0 13px; }
 .turn-status.screen-reader-only ~ .mic-controls { margin-top: 9px; }
-.scenario-control { display: flex; align-items: center; gap: 10px; padding: 11px clamp(15px, 4vw, 36px) 0; }
-.scenario-control label { margin: 0; }
-.scenario-control select { width: auto; }
 .mic-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .mic {
   display: flex; gap: 12px; align-items: center; text-align: start; justify-content: space-between;
@@ -199,5 +196,4 @@ dialog p:empty { display: none; }
   .mic-meter { margin-inline: auto; }
   .turn-text { grid-template-columns: 1fr; gap: 8px; }
   .start-actions { align-items: stretch; flex-direction: column; gap: 4px; }
-  .scenario-control { flex-wrap: wrap; }
 }
