@@ -149,7 +149,11 @@ async function sarvam(path, body) {
   }
 
   if (!response.ok) {
+    console.warn(`Sarvam ${path} returned HTTP ${response.status}.`);
     await response.body?.cancel().catch(() => {});
+    if (response.status === 402) {
+      throw new RequestError(503, "voice_credits_unavailable", "Live voice is unavailable because the service has no credits.");
+    }
     if (response.status === 401 || response.status === 403) {
       throw new RequestError(503, "key_rejected", "The voice service rejected the configured key.");
     }
