@@ -10,21 +10,9 @@ Run this from the repository root:
 docker compose up --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The main screen lets both speakers choose English, Hindi, Tamil, or Kannada. Startup and the practice conversation need no `.env` file, API key, account, or microphone permission. Stop the service with `docker compose down`.
+Open [http://localhost:3000](http://localhost:3000). The main screen lets both speakers choose English, Hindi, Tamil, or Kannada and set up a live visit. Startup needs no `.env` file, API key, account, or microphone permission. Stop the service with `docker compose down`.
 
 You can also run `npm start` with Node.js 22 or later. There are no npm dependencies to install.
-
-## Try a practice conversation
-
-Click **Try a practice conversation**. The initial scenario is Tamil–English. To follow the example below, select Hindi–English.
-
-1. Keep **Hindi ↔ English** selected and click **Therapist speaks**. Confirm the transcript to see the Hindi translation.
-2. Click **Parent speaks**. The fictional transcript has the wrong age. Choose **Edit the age**, then **Yes, confirm**. The translation preserves both the corrected age and the distinction between home and school.
-3. Take the next therapist turn. The first attempt at the next parent turn simulates an unclear recording. Retry to complete it.
-4. Confirm the final therapist turn and open **Conversation summary**. Check the source links and listen to the read-back in the parent’s language. Approve and download the summary if needed.
-5. Try **Tamil ↔ English** for the alternate scenario or choose **End visit** to review the full summary.
-
-Demo dialogue and translations are fictional and scripted. Playback uses key-free local speech once the browser downloads the speech engine.
 
 ## Test a live clinic visit
 
@@ -54,6 +42,12 @@ CareBridge asks for a new recording if the recognizer repeats a phrase, returns 
 4. Set `SARVAM_API_KEY` if you want Sarvam’s Indian-language transcription and translation. With both keys, Sarvam handles recognition and translation, and ElevenLabs handles playback. With Sarvam alone, Sarvam also generates playback.
 
 Run initial cloud tests with fictional details. Provider handling and retention depend on your account and configuration. The prototype does not transfer health information to cloud services without disclosure in the visit setup.
+
+## Host live visits on phones
+
+Create a [Render web service](https://render.com/docs/web-services) from your GitHub repository using the Docker runtime, the root `Dockerfile`, and a `/health` health check. The Free plan provides an HTTPS address and may take about a minute to wake after inactivity.
+
+In the service’s Environment settings, add `SARVAM_API_KEY` to enable speech recognition, translation and spoken replies on mobile browsers. Add `ELEVENLABS_API_KEY` if you want ElevenLabs to speak the translations. Keep these values in the hosting dashboard and set provider usage limits before sharing a public demo. The hosting and voice-provider plans have separate limits.
 
 Use localhost or HTTPS for microphone access. Visit data stays in application memory and is cleared when you end the session. Confirm the meaning with both speakers, and pause for human language assistance if communication remains unclear.
 
