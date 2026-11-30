@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CareBridge helps clinicians, patients, and caregivers speak across languages during a clinic visit.">
+  <meta name="theme-color" content="#f8f9f4">
+  <title>CareBridge · Clinic Conversation</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="topbar">
+      <a class="brand" href="/" aria-label="CareBridge home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span>CareBridge</span>
+      </a>
+      <span id="mode-badge" class="pill" hidden><span aria-hidden="true"></span> Visit in progress</span>
+    </div>
+  </header>
+  <main class="page">
+    <section class="workspace" aria-label="CareBridge visit">
+      <section class="visit-start" id="visit-start" aria-labelledby="visit-title">
+        <h1 id="visit-title">Start a clinic visit</h1>
+        <p class="lede">Choose a language for each person. Take turns speaking on one device.</p>
+        <div class="language-pickers">
+          <div class="language-input clinician">
+            <label for="therapist-language">Clinician’s language</label>
+            <select id="therapist-language"></select>
+          </div>
+          <div class="language-input patient">
+            <label for="parent-language">Patient or caregiver’s language</label>
+            <select id="parent-language"></select>
+          </div>
+        </div>
+        <div class="start-actions">
+          <button class="button primary" id="start-visit" type="button">Set up live visit <span aria-hidden="true">→</span></button>
+          <button class="button ghost" id="start-demo" type="button">Try a practice conversation</button>
+        </div>
+        <p class="visit-note" id="visit-readiness" role="status"></p>
+      </section>
+      <div class="workspace-header" id="workspace-header" hidden>
+        <div class="tabs">
+          <button class="tab active" id="conversation-tab" type="button" aria-pressed="true">Conversation</button>
+          <button class="tab" id="review-tab" type="button" aria-pressed="false">Conversation summary</button>
+        </div>
+        <button class="button ghost end-button" id="end-session" type="button">End visit</button>
+      </div>
+      <div id="conversation-screen" hidden>
+        <div class="scenario-control" id="scenario-control" hidden>
+          <label for="scenario-picker">Practice scenario</label>
+          <select id="scenario-picker"></select>
+        </div>
+        <div class="composer" id="composer">
+          <h1 class="turn-title">Speak and listen</h1>
+          <div id="summary-return" class="summary-return" hidden>
+            <p class="mini"></p>
+            <button class="button ghost" type="button">Back to summary</button>
+          </div>
+          <p class="turn-status" id="turn-label" role="status"></p>
+          <p class="turn-status" id="voice-setup-status" role="status" hidden></p>
+          <div id="mic-controls" class="mic-controls"></div>
+          <div class="composer-tools" id="composer-tools"></div>
+        </div>
+        <div id="feedback" class="feedback" role="status" hidden></div>
+        <section id="draft-panel" class="draft" aria-label="Check the transcript" hidden></section>
+        <div id="conversation-log" class="conversation-log" aria-label="Confirmed translations"></div>
+      </div>
+      <div id="review-screen" class="review" hidden></div>
+    </section>
+    <footer>Use the two microphones for adult speakers only.</footer>
+  </main>
+  <dialog id="setup-dialog" aria-labelledby="setup-title">
+    <form id="setup-form">
+      <div class="dialog-heading"><h2 id="setup-title">Before you start</h2><button id="close-setup" class="button ghost" type="button">Back</button></div>
+      <p class="mini" id="config-status" role="status"></p>
+      <div class="instruction-buttons" id="instruction-buttons" aria-label="Spoken visit instructions"></div>
+      <label class="consent"><input id="consent" type="checkbox"><span id="consent-copy"></span></label>
+      <button class="button primary dialog-submit" id="apply-setup" type="submit">Start live visit</button>
+      <p class="mini setup-footnote">Use fictional details for this prototype.</p>
+    </form>
+  </dialog>
+  <dialog id="end-dialog" aria-labelledby="end-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="end-title">Clear this visit?</h2></div>
+      <p class="mini">The conversation, recordings, and summary will be cleared from this device. Share or download the approved summary first if you need it.</p>
+      <div class="action-row"><button class="button" value="keep" autofocus>Keep summary open</button><button class="button primary" value="end">Clear visit</button></div>
+    </form>
+  </dialog>
+  <noscript>CareBridge needs JavaScript to run.</noscript>
+</body>
+</html>
