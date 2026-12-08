@@ -1,7 +1,7 @@
-// End-to-end check of the live interpreter with a fake microphone and a mock
-// Sarvam API: language detection, spoken consent, confirm-before-translate,
-// "no" to redo, and delivery to the other person.
-// Run: node tests/agent-flow.mjs   (needs Playwright + Chromium installed)
+// End-to-end check of the Saathi interpreter with a fake microphone and a mock
+// Sarvam API: hello + name with language detection, consent by name,
+// tap-to-talk, read-back and confirm, "no" to redo, delivery both ways.
+// Run: NODE_PATH=$(npm root -g) node tests/agent-flow.mjs   (needs Playwright)
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,11 +11,12 @@ import { startMockSarvam } from "./mock-sarvam.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
+const kannadaHello = "ನಮಸ್ಕಾರ, ನನ್ನ ಹೆಸರು ಪ್ರಿಯಾ";
 const script = [
-  { text: "Hello there", language: "en-IN" }, // first person: English
-  { text: "ನಮಸ್ಕಾರ", language: "kn-IN" }, // second person: Kannada
-  { text: "ಹೌದು", language: "kn-IN" }, // Kannada speaker consents
-  { text: "Yes", language: "en-IN" }, // English speaker consents
+  { text: "Hello, my name is Ravi.", language: "en-IN" }, // Person 1 hello
+  { text: kannadaHello, language: "kn-IN" }, // Person 2 hello
+  { text: "Yes", language: "en-IN" }, // Ravi consents
+  { text: "ಹೌದು", language: "kn-IN" }, // Priya consents
   { text: "Take this tablet twice a day after food.", language: "en-IN" },
   { text: "Yes", language: "en-IN" }, // confirm -> delivered in Kannada
   { text: "ನನಗೆ ತಲೆನೋವು ಇದೆ", language: "kn-IN" },
@@ -24,7 +25,7 @@ const script = [
   { text: "ಹೌದು", language: "kn-IN" }, // confirm -> delivered in English
 ];
 
-// Fake microphone: 1 s bursts of voice-like noise separated by 1.6 s silence.
+// Fake microphone: 1 s bursts of voice-like sound separated by 1.6 s silence.
 const dir = mkdtempSync(join(tmpdir(), "agent-flow-"));
 const wavPath = join(dir, "mic.wav");
 {
@@ -36,14 +37,13 @@ const wavPath = join(dir, "mic.wav");
   buffer.write("data", 36); buffer.writeUInt32LE(samples * 2, 40);
   for (let i = 0; i < samples; i++) {
     const t = (i / rate) % 2.6;
-    const voiced = t < 1;
-    const value = voiced ? Math.sin(i / rate * 2 * Math.PI * 180) * 0.35 * (0.6 + 0.4 * Math.sin(i / rate * 2 * Math.PI * 4)) : (Math.random() - 0.5) * 0.002;
+    const value = t < 1 ? Math.sin(i / rate * 2 * Math.PI * 180) * 0.35 * (0.6 + 0.4 * Math.sin(i / rate * 2 * Math.PI * 4)) : (Math.random() - 0.5) * 0.002;
     buffer.writeInt16LE(Math.round(value * 32767), 44 + i * 2);
   }
   writeFileSync(wavPath, buffer);
 }
 
-const mock = await startMockSarvam(script);
+const mock = await startMockSarvam(script, 4555, { [kannadaHello]: "Hello, my name is Priya" });
 const app = spawn(process.execPath, ["server.mjs"], {
   env: { ...process.env, PORT: "3111", SARVAM_API_KEY: "test", SARVAM_ENDPOINT: "http://127.0.0.1:4555", ELEVENLABS_API_KEY: "" },
   stdio: "inherit",
@@ -60,27 +60,49 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("http://127.0.0.1:3111/agent.html");
-  await page.click("#agent-go");
-  const deadline = Date.now() + 90_000;
-  while (mock.turn < script.length && Date.now() < deadline) await page.waitForTimeout(500);
-  await page.waitForTimeout(4000);
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
+  const ready = (status) => page.waitForFunction((s) => document.getElementById("agent-state").textContent === s, status, { timeout: 30_000 });
+  const logHas = (text, count = 1) => page.waitForFunction(([t, c]) => [...document.querySelectorAll("#agent-log li")].filter((li) => li.innerText.includes(t)).length >= c, [text, count], { timeout: 40_000 });
+  const shots = process.env.SHOT_DIR;
+
+  await page.click('.voice-start[data-voice="female"]');
+  await ready("Waiting for hello");
+  if (shots) await page.screenshot({ path: `${shots}/1-hello.png`, fullPage: true });
+  await page.click("#talk-a .talk-button", { force: true });
+  await page.waitForFunction(() => document.querySelector("#talk-a .talk-hint").textContent.includes("✓"), null, { timeout: 30_000 });
+  await page.click("#talk-b .talk-button", { force: true });
+  await logHas("agreed", 2);
+  await ready("Ready");
+  if (shots) await page.screenshot({ path: `${shots}/2-ready.png`, fullPage: true });
+  await page.click("#talk-a .talk-button", { force: true });
+  await logHas("twice a day");
+  await ready("Ready");
+  const turnB = await page.$eval("#talk-b", (el) => el.classList.contains("your-turn"));
+  await page.click("#talk-b .talk-button", { force: true });
+  await logHas("ಮೂರು");
+  await ready("Ready");
+  if (shots) await page.screenshot({ path: `${shots}/3-live.png`, fullPage: true });
+
   const log = await page.$$eval("#agent-log li", (items) => items.map((item) => item.innerText.replace(/\n/g, " | ")).reverse());
-  const people = await page.$$eval(".person-language", (items) => items.map((item) => item.textContent));
-  console.log("People:", people);
+  const who = await page.$$eval(".talk-who", (items) => items.map((item) => item.textContent));
+  console.log("Buttons:", who);
   console.log("Log:\n" + log.join("\n"));
-  const tts = mock.calls.filter((call) => call.kind === "tts").map((call) => `${call.language}/${call.speaker}: ${call.text}`);
-  console.log("Agent spoke:\n" + tts.join("\n"));
-  const stt = mock.calls.filter((call) => call.kind === "stt");
+  const tts = mock.calls.filter((call) => call.kind === "tts");
+  console.log("Agent spoke:\n" + tts.map((call) => `${call.language}/${call.speaker}: ${call.text}`).join("\n"));
+  const stt = mock.calls.filter((call) => call.kind === "stt").map((call) => call.requested);
+  console.log("STT languages requested:", stt.join(", "));
   const checks = {
-    "auto language detection for hellos and new turns": [0, 1, 4, 6, 8].every((i) => stt[i]?.requested === "unknown"),
-    "yes/no answers transcribed in the expected language": stt[2]?.requested === "kn-IN" && stt[3]?.requested === "en-IN" && stt[7]?.requested === "kn-IN",
-    "detected English and Kannada": people[0].includes("English") && people[1].includes("Kannada"),
+    "hellos use auto language detection": stt[0] === "unknown" && stt[1] === "unknown",
+    "names picked up from hellos": who[0] === "Ravi" && who[1] === "Priya",
+    "consent asked by name in each language": tts.some((c) => c.language === "en-IN" && c.text.startsWith("Ravi, Nice to meet you"))
+      && tts.some((c) => c.language === "kn-IN" && c.text.startsWith("Priya, [kn-IN] Nice to meet you")),
     "both consents logged": log.filter((line) => line.includes("agreed")).length === 2,
+    "turns and answers transcribed in the speaker's language": stt.slice(2).join() === "en-IN,kn-IN,en-IN,en-IN,kn-IN,kn-IN,kn-IN,kn-IN",
+    "turn read back before confirming": tts.some((c) => c.text.startsWith("Take this tablet twice a day after food. Is this correct?")),
     "English turn delivered in Kannada": log.some((line) => line.includes("twice a day") && line.includes("[kn-IN]")),
+    "other person's button shows it is their turn": turnB,
     "rejected turn not delivered": !log.some((line) => line.includes("ನನಗೆ ತಲೆನೋವು ಇದೆ |")),
     "corrected Kannada turn delivered in English": log.some((line) => line.includes("ಮೂರು ದಿನಗಳಿಂದ") && line.includes("[en-IN]")),
-    "female voice used": mock.calls.filter((call) => call.kind === "tts").every((call) => call.speaker === "priya"),
+    "female voice used": tts.every((call) => call.speaker === "priya"),
     "no page errors": errors.length === 0,
   };
   for (const [name, ok] of Object.entries(checks)) {
@@ -88,6 +110,10 @@ try {
     if (!ok) failed = true;
   }
   if (errors.length) console.log(errors);
+} catch (error) {
+  console.log("FAIL", error.message);
+  console.log("STT so far:", mock.calls.filter((c) => c.kind === "stt").map((c) => `${c.requested}:${c.text}`).join(" / "));
+  failed = true;
 } finally {
   await browser.close();
   app.kill();

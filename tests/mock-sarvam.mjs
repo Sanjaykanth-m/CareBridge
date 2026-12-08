@@ -2,7 +2,7 @@
 // without a key or credits. Speech-to-text answers come from a script, in order.
 import { createServer } from "node:http";
 
-export function startMockSarvam(script, port = 4555) {
+export function startMockSarvam(script, port = 4555, englishFor = {}) {
   let turn = 0;
   const calls = [];
   const tone = (() => {
@@ -29,6 +29,7 @@ export function startMockSarvam(script, port = 4555) {
     const json = JSON.parse(body.toString("utf8"));
     if (request.url === "/translate") {
       calls.push({ kind: "translate", ...json });
+      if (json.target_language_code === "en-IN" && englishFor[json.input]) return send({ translated_text: englishFor[json.input] });
       return send({ translated_text: `[${json.target_language_code}] ${json.input}` });
     }
     if (request.url === "/text-to-speech") {

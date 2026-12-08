@@ -175,6 +175,15 @@ export class LiveListener {
     }
   }
 
+  // End the current utterance now (the speaker tapped to finish).
+  flush() {
+    const speech = this.speech;
+    this.speech = null;
+    if (!speech || speech.voiced < minVoicedFrames) return false;
+    this.onUtterance?.(toWav(speech.frames), speech.frames.length / 50);
+    return true;
+  }
+
   get speaking() {
     return Boolean(this.speech);
   }
