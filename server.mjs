@@ -15,8 +15,9 @@ const port = Number(process.env.PORT || 3000);
 const maxRecordingSeconds = transcriptionProvider === "elevenlabs" ? 120 : 30;
 const maxRecordingBytes = 4_500_000;
 const maxSpeechBytes = 8_000_000;
-const maxLiveRequests = 4;
-const sarvamEndpoint = "https://api.sarvam.ai";
+const maxLiveRequests = 8;
+const sarvamVoices = { female: "priya", male: "shubh" };
+const sarvamEndpoint = process.env.SARVAM_ENDPOINT?.trim() || "https://api.sarvam.ai";
 let liveRequests = 0;
 
 // Sarvam's recognition and text translation cover all scheduled languages.
@@ -182,7 +183,10 @@ async function transcribe(request) {
     throw new RequestError(400, "invalid_format", "This recording could not be read.");
   }
   const file = fields.get("file");
-  const language = requireLanguage(fields.get("language"),
+  // "auto" lets Sarvam detect the spoken language, which the live agent uses
+  // to tell the two speakers apart.
+  const autoDetect = fields.get("language") === "auto" && transcriptionProvider === "sarvam";
+  const language = autoDetect ? "unknown" : requireLanguage(fields.get("language"),
     transcriptionProvider === "elevenlabs" ? elevenLabsTranscriptionLanguages : textLanguages);
   if (!(file instanceof File) || file.size <= 44) {
     throw new RequestError(422, "no_speech", "I didn’t hear anything. Please speak again.");
@@ -213,7 +217,13 @@ async function transcribe(request) {
   audio.set("model", "saaras:v4");
   audio.set("mode", "codemix");
   const result = await sarvam("/speech-to-text", audio);
-  return { text: requireProviderText(result?.transcript, "no_speech", "I didn’t hear that clearly. Please speak again.") };
+  const text = requireProviderText(result?.transcript, "no_speech", "I didn’t hear that clearly. Please speak again.");
+  const detected = typeof result?.language_code === "string" ? result.language_code : null;
+  return {
+    text,
+    language: detected && textLanguages.includes(detected) ? detected : autoDetect ? null : language,
+    languageProbability: typeof result?.language_probability === "number" ? result.language_probability : null,
+  };
 }
 
 async function translate(request) {
@@ -237,6 +247,8 @@ async function speak(request, response) {
   const payload = await readJson(request);
   const text = requireText(payload.text, speechProvider === "elevenlabs" ? 5_000 : 2_500);
   const language = requireLanguage(payload.language, speechLanguages);
+  const speaker = Object.hasOwn(sarvamVoices, payload.voice) ? sarvamVoices[payload.voice] : undefined;
+  const pace = typeof payload.pace === "number" && payload.pace >= 0.7 && payload.pace <= 1.3 ? payload.pace : 0.92;
   if (speechProvider === "elevenlabs") {
     const streamAudio = request.headers.accept?.split(",")
       .some((value) => value.trim().toLowerCase() === "audio/mpeg");
@@ -247,7 +259,8 @@ async function speak(request, response) {
     language_code: language,
     model: "bulbul:v3",
     output_audio_codec: "wav",
-    pace: 0.92,
+    pace,
+    ...(speaker ? { speaker } : {}),
   });
   const audio = requireProviderText(result?.audios?.[0], "empty_audio", "Spoken playback is unavailable. Try again.");
   return { audio, mimeType: "audio/wav" };

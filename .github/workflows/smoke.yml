@@ -47,9 +47,11 @@ jobs:
                        "/local-transcription.js", "/transcription-worker.js", "/local-speech.js",
                        "/speech-output-worker.js", "/spoken-audio.js", "/transcript-quality.js",
                        "/recording-worklet.js", "/long-turn.js", "/conversation-summary.js",
-                       "/visit-summary-export.js"):
+                       "/visit-summary-export.js", "/agent.js", "/live-listener.js"):
               assert read(path, "text/javascript").strip(), path
           assert read("/styles.css", "text/css").strip()
+          assert read("/agent.css", "text/css").strip()
+          assert b"<title>CareBridge" in read("/agent.html", "text/html")
           assert json.loads(read("/health", "application/json"))["ok"] is True
           config = json.loads(read("/api/config", "application/json"))
           assert config["live"] is False

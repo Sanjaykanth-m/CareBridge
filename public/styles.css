@@ -252,3 +252,4 @@ dialog p:empty { display: none; }
   .workspace-header:has(#transcript-tab:not([hidden])) .tab { flex: 1; min-height: 48px; }
   .workspace-header:has(#transcript-tab:not([hidden])) .end-button { margin-inline-start: auto; }
 }
+a.button { display: inline-flex; align-items: center; text-decoration: none; }

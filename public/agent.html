@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CareBridge live interpreter: an AI voice agent that helps two people in a clinic understand each other across Indian languages.">
+  <meta name="theme-color" content="#f8f9f4">
+  <title>CareBridge · Live interpreter</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="agent.css">
+  <script type="module" src="agent.js"></script>
+</head>
+<body class="agent-page">
+  <header class="app-header">
+    <div class="topbar">
+      <a class="brand" href="./" aria-label="CareBridge home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span>CareBridge</span>
+      </a>
+      <div class="agent-top-actions">
+        <div class="voice-toggle" role="group" aria-label="Agent voice">
+          <button type="button" data-voice="female" aria-pressed="true">Female voice</button>
+          <button type="button" data-voice="male" aria-pressed="false">Male voice</button>
+        </div>
+        <button class="button ghost" id="end-agent" type="button" hidden>End</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="agent-main">
+    <section class="agent-start" id="agent-start">
+      <p class="agent-kicker">Live interpreter</p>
+      <h1>Meet <span class="agent-name">Saathi</span>, your interpreter in the room.</h1>
+      <p class="lede">Saathi introduces itself, asks each person to say hello, recognises both languages and takes spoken consent. Then it listens all the time and checks what it heard before passing it on.</p>
+      <ul class="greeting-strip" aria-label="Supported languages">
+        <li lang="en">Hello</li><li lang="hi">नमस्ते</li><li lang="bn">নমস্কার</li><li lang="gu">નમસ્તે</li>
+        <li lang="kn">ನಮಸ್ಕಾರ</li><li lang="ml">നമസ്കാരം</li><li lang="mr">नमस्कार</li><li lang="or">ନମସ୍କାର</li>
+        <li lang="pa">ਸਤ ਸ੍ਰੀ ਅਕਾਲ</li><li lang="ta">வணக்கம்</li><li lang="te">నమస్కారం</li>
+      </ul>
+      <div class="start-actions">
+        <button class="button primary agent-go" id="agent-go" type="button">Start Saathi <span aria-hidden="true">→</span></button>
+        <button class="button ghost" id="agent-manual" type="button">Choose languages myself</button>
+      </div>
+      <div class="manual-languages" id="manual-languages" hidden>
+        <label>First person<select id="manual-a"></select></label>
+        <label>Second person<select id="manual-b"></select></label>
+      </div>
+      <p class="visit-note" id="agent-readiness" role="status"></p>
+    </section>
+
+    <section class="agent-live" id="agent-live" hidden>
+      <div class="people">
+        <button type="button" class="person" id="person-a" data-side="a">
+          <span class="person-label">First person</span>
+          <span class="person-language">Listening…</span>
+        </button>
+        <button type="button" class="person" id="person-b" data-side="b">
+          <span class="person-label">Second person</span>
+          <span class="person-language">Waiting</span>
+        </button>
+      </div>
+
+      <div class="orb-wrap">
+        <div class="orb" id="orb" data-state="idle" aria-hidden="true"><span></span></div>
+        <p class="agent-state" id="agent-state" role="status">Starting…</p>
+        <p class="agent-caption" id="agent-caption" aria-live="polite"></p>
+      </div>
+
+      <article class="pending" id="pending" hidden>
+        <p class="pending-label" id="pending-label"></p>
+        <p class="pending-text" id="pending-text"></p>
+        <textarea id="pending-edit" rows="3" hidden></textarea>
+        <p class="pending-hint" id="pending-hint">Say “yes” to pass it on, or “no” to say it again.</p>
+        <div class="pending-actions">
+          <button class="button primary" id="pending-yes" type="button">✓ Correct, pass it on</button>
+          <button class="button" id="pending-no" type="button">↺ Say it again</button>
+          <button class="button ghost" id="pending-edit-button" type="button">Edit text</button>
+        </div>
+      </article>
+
+      <p class="agent-error" id="agent-error" role="alert" hidden></p>
+
+      <ol class="agent-log" id="agent-log" aria-label="Conversation"></ol>
+    </section>
+
+    <section class="agent-end" id="agent-end" hidden>
+      <h1>Conversation ended</h1>
+      <p class="lede">Nothing was saved. Download the transcript now if you need it.</p>
+      <ol class="agent-log" id="agent-final-log"></ol>
+      <div class="start-actions">
+        <button class="button primary" id="agent-download" type="button">Download transcript</button>
+        <a class="button ghost" href="agent.html">Start again</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
