@@ -33,15 +33,17 @@ const SCRIPT_RANGES = [
 // into each person's language with the same translation service.
 const LINES = {
   intro: `Hello, I'm ${AGENT_NAME}, an AI interpreter. I'll help you both understand each other. To begin, please say hello in your own language.`,
-  askOther: 'Thank you. Now please let the other person say hello in their language.',
-  consent: `Hello, I'm ${AGENT_NAME}, an AI interpreter. I will listen and translate what you both say. Nothing is recorded or stored. Do you agree? Please say yes or no.`,
+  // Lines below are translated, so they avoid the agent's name (Sarvam
+  // renders "Saathi" in Tamil as a word meaning "caste") and gendered nouns.
+  askOther: 'Thank you. Now I will listen to the other person.',
+  consent: 'Hello, I am an AI interpreter. I will listen and translate what you both say. Nothing is recorded or stored. Do you agree? Please say yes or no.',
   consentRetry: 'Sorry, please say yes or no. Do you agree to use the interpreter?',
   declined: 'Okay. I will not interpret this conversation. Thank you.',
   ready: 'Thank you. Please go ahead and speak. After you speak, I will check with you before I pass it on.',
-  check: 'Did I get that right?',
+  check: 'Is this correct? Please say yes or no.',
   redo: 'Sorry about that. Please say it again.',
   unclear: 'Sorry, I did not catch that. Please say it again.',
-  sameLanguage: 'That sounds like the same language. Please let the other person say hello in their language.',
+  sameLanguage: 'That sounds like the same language. Now I will listen to the other person.',
 };
 
 const YES = new Set(('yes yeah yep yup yess correct right ok okay sure fine haan han haa ha ji theek sahi aamaa amma aama sari houdu avunu athe ' +
@@ -169,10 +171,10 @@ async function playText(text, language) {
   }
 }
 
-async function say(key, language) {
+async function say(key, language, prefix = '') {
   state.lastAddressed = language;
   setOrb('thinking', 'Preparing…');
-  const text = await line(key, language);
+  const text = `${prefix}${await line(key, language)}`;
   $('agent-caption').textContent = text;
   $('agent-caption').lang = language.split('-')[0];
   await playText(text, language);
@@ -349,7 +351,7 @@ async function handleUtterance(blob, seconds = Infinity) {
     if (state.pending.side === side) {
       // The speaker kept talking: add it to what they are saying.
       setPending(side, `${state.pending.text} ${text}`);
-      setOrb('listening', 'Listening…');
+      await readBack();
       return;
     }
     state.queue.push({ side, text });
@@ -359,7 +361,14 @@ async function handleUtterance(blob, seconds = Infinity) {
   }
 
   setPending(side, text);
-  await say('check', person(side).language);
+  await readBack();
+}
+
+// Read the transcript back to its speaker, then ask whether it is correct.
+function readBack() {
+  const pending = state.pending;
+  if (!pending) return Promise.resolve();
+  return say('check', pending.language, `${pending.text.replace(/[.।?!]*$/, '')}. `);
 }
 
 function handleAnswer(answer) {
@@ -458,7 +467,7 @@ function nextQueued() {
   const next = state.queue.shift();
   if (!next || state.phase !== 'live') return;
   setPending(next.side, next.text);
-  say('check', person(next.side).language).catch((error) => showError(error.message));
+  readBack().catch((error) => showError(error.message));
 }
 
 // ---- Setup and controls --------------------------------------------------
