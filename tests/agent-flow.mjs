@@ -73,7 +73,8 @@ try {
   console.log("Agent spoke:\n" + tts.join("\n"));
   const stt = mock.calls.filter((call) => call.kind === "stt");
   const checks = {
-    "auto language detection requested": stt.every((call) => call.requested === "unknown"),
+    "auto language detection for hellos and new turns": [0, 1, 4, 6, 8].every((i) => stt[i]?.requested === "unknown"),
+    "yes/no answers transcribed in the expected language": stt[2]?.requested === "kn-IN" && stt[3]?.requested === "en-IN" && stt[7]?.requested === "kn-IN",
     "detected English and Kannada": people[0].includes("English") && people[1].includes("Kannada"),
     "both consents logged": log.filter((line) => line.includes("agreed")).length === 2,
     "English turn delivered in Kannada": log.some((line) => line.includes("twice a day") && line.includes("[kn-IN]")),

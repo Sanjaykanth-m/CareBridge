@@ -54,10 +54,10 @@ const YES = new Set(('yes yeah yep yup yess correct right ok okay sure fine haan
   'అవును సరే అవునండి ఔను ' +
   'ಹೌದು ಸರಿ ಹೂಂ ಹಾ ' +
   'അതെ ശരി ഉവ്വ് ഓക്കെ').split(/\s+/));
-const NO = new Set(('no nope nah nahi nahin illa illai ledu wrong galat ' +
+const NO = new Set(('no nope nah na naa nai nahi nahin naahi nako illa illai ille illah ledu kadu wrong galat ' +
   'नहीं नही ना गलत ग़लत नाही नको चूक ' +
   'না নাহ ভুল ' +
-  'ના નહીં ખોટું ' +
+  'ના ન નહીં ખોટું ' +
   'ਨਹੀਂ ਨਾ ਗਲਤ ' +
   'ନା ନାହିଁ ଭୁଲ ' +
   'இல்லை இல்ல தப்பு ' +
@@ -255,25 +255,45 @@ function addLog(entry) {
   $('agent-log').prepend(item);
 }
 
-async function transcribe(blob) {
+async function transcribe(blob, language = 'auto') {
   const form = new FormData();
   form.set('file', blob, 'utterance.wav');
-  form.set('language', 'auto');
+  form.set('language', language);
   return api('/api/transcribe', form, true);
 }
 
 // ---- Utterance handling -------------------------------------------------
 
-function onUtterance(blob) {
+function onUtterance(blob, seconds) {
   if (state.phase === 'idle' || state.phase === 'ended') return;
   setOrb('thinking', 'Understanding…');
-  state.processing = state.processing.then(() => handleUtterance(blob)).catch((error) => {
+  state.processing = state.processing.then(() => handleUtterance(blob, seconds)).catch((error) => {
     showError(error.message);
     if (state.phase !== 'ended') setOrb('listening', 'Listening…');
   });
 }
 
-async function handleUtterance(blob) {
+// Which language a short yes/no answer is expected in, if any. Single words
+// are too short for reliable language detection ("இல்லை" can come back as
+// English "Inlay"), so these are transcribed in the expected language first.
+function expectedAnswerLanguage() {
+  if (state.phase === 'consentA') return state.a.language;
+  if (state.phase === 'consentB') return state.b.language;
+  if (state.phase === 'live' && state.pending) return state.pending.language;
+  return null;
+}
+
+async function handleUtterance(blob, seconds = Infinity) {
+  const expected = expectedAnswerLanguage();
+  if (expected && seconds <= 2.2) {
+    try {
+      const quick = await transcribe(blob, expected);
+      const answer = quick.text ? answerOf(quick.text) : null;
+      if (answer) return handleAnswer(answer);
+    } catch (error) {
+      if (error.code !== 'no_speech') throw error;
+    }
+  }
   let result;
   try {
     result = await transcribe(blob);
@@ -316,20 +336,17 @@ async function handleUtterance(blob) {
   if (state.phase === 'consentB' || state.phase === 'consentA') {
     const expected = state.phase === 'consentB' ? 'b' : 'a';
     const answer = answerOf(text);
-    if (side && side !== expected && !answer) { setOrb('listening', 'Listening…'); return; } // the other person chatting
-    if (answer === 'yes') return consentGiven(expected);
-    if (answer === 'no') return consentDeclined(expected);
+    if (answer) return handleAnswer(answer);
+    if (side && side !== expected) { setOrb('listening', 'Listening…'); return; } // the other person chatting
     return say('consentRetry', person(expected).language);
   }
 
   if (state.phase !== 'live') return;
+  if (state.pending && answerOf(text)) return handleAnswer(answerOf(text));
   if (!side) { setOrb('listening', 'Listening…'); flash(`I couldn't tell who said “${text}”. Please say it again.`); return; }
 
   if (state.pending) {
     if (state.pending.side === side) {
-      const answer = answerOf(text);
-      if (answer === 'yes') return deliver();
-      if (answer === 'no') return rejectPending();
       // The speaker kept talking: add it to what they are saying.
       setPending(side, `${state.pending.text} ${text}`);
       setOrb('listening', 'Listening…');
@@ -343,6 +360,15 @@ async function handleUtterance(blob) {
 
   setPending(side, text);
   await say('check', person(side).language);
+}
+
+function handleAnswer(answer) {
+  if (state.phase === 'consentA' || state.phase === 'consentB') {
+    const side = state.phase === 'consentB' ? 'b' : 'a';
+    return answer === 'yes' ? consentGiven(side) : consentDeclined(side);
+  }
+  if (state.phase === 'live' && state.pending) return answer === 'yes' ? deliver() : rejectPending();
+  setOrb('listening', 'Listening…');
 }
 
 function flash(message) {
