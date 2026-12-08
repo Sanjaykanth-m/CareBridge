@@ -2,6 +2,8 @@
 
 CareBridge is a clinic conversation prototype for clinicians and patients or caregivers who speak different languages. Both adults take turns on one device, confirm what was heard, and receive a translation. CareBridge builds a conversation summary from confirmed turns.
 
+See the [CareBridge project handoff](output/CareBridge-Handoff.md) for the hackathon context, architecture, provider configuration, and deployment details.
+
 ## Start with Docker
 
 Run this from the repository root:
