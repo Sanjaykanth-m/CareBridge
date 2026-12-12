@@ -1,6 +1,9 @@
 // End-to-end check of the Saathi interpreter with a fake microphone and a mock
-// Sarvam API: hello + name with language detection, consent by name,
-// tap-to-talk, read-back and confirm, "no" to redo, delivery both ways.
+// Sarvam API: one-time doctor acknowledgement, patient taps a language tile,
+// notice shown and spoken in that language, spoken "yes" as consent,
+// automatic turns, a doctor's line with a dose held for a check, ordinary lines
+// sent at once, "Wrong" on a delivered line, delivery both ways, typing.
+// The mock has no realtime socket, so this also covers the upload fallback.
 // Run: NODE_PATH=$(npm root -g) node tests/agent-flow.mjs   (needs Playwright)
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
@@ -11,18 +14,12 @@ import { startMockSarvam } from "./mock-sarvam.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
-const kannadaHello = "ನಮಸ್ಕಾರ, ನನ್ನ ಹೆಸರು ಪ್ರಿಯಾ";
 const script = [
-  { text: "Hello, my name is Ravi.", language: "en-IN" }, // Person 1 hello
-  { text: kannadaHello, language: "kn-IN" }, // Person 2 hello
-  { text: "Yes", language: "en-IN" }, // Ravi consents
-  { text: "ಹೌದು", language: "kn-IN" }, // Priya consents
+  { text: "ಹೌದು", language: "kn-IN" }, // patient consents by voice
   { text: "Take this tablet twice a day after food.", language: "en-IN" },
-  { text: "Yes", language: "en-IN" }, // confirm -> delivered in Kannada
-  { text: "ನನಗೆ ತಲೆನೋವು ಇದೆ", language: "kn-IN" },
-  { text: "ಇಲ್ಲ", language: "kn-IN" }, // reject -> asked to repeat
-  { text: "ನನಗೆ ಮೂರು ದಿನಗಳಿಂದ ತಲೆನೋವು ಇದೆ", language: "kn-IN" },
-  { text: "ಹೌದು", language: "kn-IN" }, // confirm -> delivered in English
+  { text: "Yes", language: "en-IN" }, // has a dose, so it waits for this yes
+  { text: "ನನಗೆ ತಲೆನೋವು ಇದೆ", language: "kn-IN" }, // sent at once, then marked wrong
+  { text: "ನನಗೆ ಮೂರು ದಿನಗಳಿಂದ ತಲೆನೋವು ಇದೆ", language: "kn-IN" }, // said again, sent at once
 ];
 
 // Fake microphone: 1 s bursts of voice-like sound separated by 1.6 s silence.
@@ -43,7 +40,7 @@ const wavPath = join(dir, "mic.wav");
   writeFileSync(wavPath, buffer);
 }
 
-const mock = await startMockSarvam(script, 4555, { [kannadaHello]: "Hello, my name is Priya" });
+const mock = await startMockSarvam(script, 4555);
 const app = spawn(process.execPath, ["server.mjs"], {
   env: { ...process.env, PORT: "3111", SARVAM_API_KEY: "test", SARVAM_ENDPOINT: "http://127.0.0.1:4555", ELEVENLABS_API_KEY: "" },
   stdio: "inherit",
@@ -64,22 +61,35 @@ try {
   const logHas = (text, count = 1) => page.waitForFunction(([t, c]) => [...document.querySelectorAll("#agent-log li")].filter((li) => li.innerText.includes(t)).length >= c, [text, count], { timeout: 40_000 });
   const shots = process.env.SHOT_DIR;
 
-  await page.click('.voice-start[data-voice="female"]');
-  await ready("Waiting for hello");
-  if (shots) await page.screenshot({ path: `${shots}/1-hello.png`, fullPage: true });
-  await page.click("#talk-a .talk-button", { force: true });
-  await page.waitForFunction(() => document.querySelector("#talk-a .talk-hint").textContent.includes("✓"), null, { timeout: 30_000 });
-  await page.click("#talk-b .talk-button", { force: true });
-  await logHas("agreed", 2);
-  await ready("Ready");
-  if (shots) await page.screenshot({ path: `${shots}/2-ready.png`, fullPage: true });
-  await page.click("#talk-a .talk-button", { force: true });
+  await page.click("#start-saathi");
+  await ready("Waiting for the patient’s language");
+  const tilesBlocked = await page.$$eval(".tile", (tiles) => tiles.every((tile) => tile.disabled));
+  await page.click("#ack-box");
+  if (shots) await page.screenshot({ path: `${shots}/1-tiles.png`, fullPage: true });
+  await page.click('.tile[data-language="kn-IN"]');
+  await page.waitForFunction(() => document.getElementById("consent-text").textContent.includes("[kn-IN]"), null, { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: `${shots}/2-consent.png`, fullPage: true });
+  await logHas("Consent:");
+  await page.waitForFunction(() => document.getElementById("talk-a").classList.contains("listening"), null, { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: `${shots}/3-ready.png`, fullPage: true });
+  // No taps: the doctor's microphone opens by itself, then the patient's.
+  const doctorOpened = await page.$eval("#talk-a", (el) => el.classList.contains("listening"));
+  await page.waitForFunction(() => !document.getElementById("pending").hidden, null, { timeout: 30_000 });
+  const riskyHeld = await page.$eval("#pending-label", (el) => el.textContent.includes("Check before sending"));
+  const riskyMarked = await page.$$eval("#pending-text mark", (marks) => marks.map((m) => m.textContent).join());
   await logHas("twice a day");
-  await ready("Ready");
-  const turnB = await page.$eval("#talk-b", (el) => el.classList.contains("your-turn"));
-  await page.click("#talk-b .talk-button", { force: true });
+  await page.waitForFunction(() => document.getElementById("talk-b").classList.contains("listening"), null, { timeout: 30_000 });
+  const turnB = true;
+  await logHas("ನನಗೆ ತಲೆನೋವು ಇದೆ");
+  const patientCardShown = await page.$eval("#pending", (el) => !el.hidden);
+  await page.click("#agent-log li.side-b .wrong-button");
+  await logHas("marked wrong");
+  await page.waitForFunction(() => document.getElementById("talk-b").classList.contains("listening"), null, { timeout: 30_000 });
   await logHas("ಮೂರು");
-  await ready("Ready");
+  await page.click('.type-chip[data-side="a"]');
+  await page.fill("#composer-text", "Drink plenty of water.");
+  await page.click("#composer-send");
+  await logHas("Drink plenty of water");
   if (shots) await page.screenshot({ path: `${shots}/3-live.png`, fullPage: true });
 
   const log = await page.$$eval("#agent-log li", (items) => items.map((item) => item.innerText.replace(/\n/g, " | ")).reverse());
@@ -91,20 +101,27 @@ try {
   const stt = mock.calls.filter((call) => call.kind === "stt").map((call) => call.requested);
   console.log("STT languages requested:", stt.join(", "));
   const checks = {
-    "hellos use auto language detection": stt[0] === "unknown" && stt[1] === "unknown",
-    "names picked up from hellos": who[0] === "Ravi" && who[1] === "Priya",
-    "consent asked by name in each language": tts.some((c) => c.language === "en-IN" && c.text.startsWith("Ravi, Nice to meet you"))
-      && tts.some((c) => c.language === "kn-IN" && c.text.startsWith("Priya, [kn-IN] Nice to meet you")),
-    "both consents logged": log.filter((line) => line.includes("agreed")).length === 2,
-    "turns and answers transcribed in the speaker's language": stt.slice(2).join() === "en-IN,kn-IN,en-IN,en-IN,kn-IN,kn-IN,kn-IN,kn-IN",
-    "turn read back before confirming": tts.some((c) => c.text.startsWith("Take this tablet twice a day after food. Is this correct?")),
+    "tiles locked until the doctor acknowledges": tilesBlocked,
+    "notice spoken in the patient's language": tts.some((c) => c.language === "kn-IN" && c.text.startsWith("[kn-IN] Hello. This is an AI interpreter")),
+    "consent answer transcribed in Kannada": stt[0] === "kn-IN",
+    "voice consent recorded": log.some((line) => line.includes("Consent: The patient agreed in Kannada by saying yes")),
+    "buttons labelled Doctor and Patient": who[0].startsWith("Doctor") && who[1].startsWith("Patient"),
+    "turns transcribed in the speaker's language": stt.slice(1).join() === "en-IN,en-IN,kn-IN,kn-IN",
+    "doctor's dose held for a check": riskyHeld && riskyMarked.includes("twice") && riskyMarked.includes("tablet"),
+    "patient's ordinary line sent without a card": !patientCardShown,
+    "no spoken welcome after Start": !tts.some((c) => c.text.startsWith("Hi, I'm Saathi")),
+    "listener told to ignore the wrong line": tts.some((c) => c.language === "en-IN" && c.text.includes("ignore that last sentence")),
+    "no spoken read-back to the speaker": !tts.some((c) => c.text.startsWith("Take this tablet")),
+    "typed doctor message delivered in Kannada": log.some((line) => line.includes("typed") && line.includes("Drink plenty of water") && line.includes("[kn-IN]")),
     "English turn delivered in Kannada": log.some((line) => line.includes("twice a day") && line.includes("[kn-IN]")),
-    "other person's button shows it is their turn": turnB,
-    "rejected turn not delivered": !log.some((line) => line.includes("ನನಗೆ ತಲೆನೋವು ಇದೆ |")),
+    "doctor's microphone opened without a tap": doctorOpened,
+    "patient's microphone opened after the translation": turnB,
+    "wrong line struck out in the log": log.some((line) => line.includes("marked wrong")),
     "corrected Kannada turn delivered in English": log.some((line) => line.includes("ಮೂರು ದಿನಗಳಿಂದ") && line.includes("[en-IN]")),
     "female voice used": tts.every((call) => call.speaker === "priya"),
     "no page errors": errors.length === 0,
   };
+
   for (const [name, ok] of Object.entries(checks)) {
     console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
     if (!ok) failed = true;

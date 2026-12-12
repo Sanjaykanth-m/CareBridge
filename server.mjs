@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -363,7 +364,7 @@ async function serveStatic(request, response, route) {
     throw new RequestError(405, "method_not_allowed", "This page only supports browsing.");
   }
   const path = decodeURIComponent(route);
-  const file = resolve(publicFolder, `.${path === "/" ? "/index.html" : path}`);
+  const file = resolve(publicFolder, `.${path === "/" ? "/agent.html" : path}`);
   const type = mediaTypes[extname(file).toLowerCase()];
   const insidePublic = file.startsWith(resolve(publicFolder) + sep);
   if (!insidePublic || !type) {
@@ -436,6 +437,150 @@ const server = createServer({ requestTimeout: 35_000 }, async (request, response
     console.error("CareBridge request failed.");
     return sendJson(response, 500, { error: "Something went wrong. Try again.", code: "unexpected_error" });
   }
+});
+
+// ---- Live transcription relay ----------------------------------------------
+// The browser streams microphone audio over a WebSocket to /api/live; the
+// server relays it to Sarvam's realtime speech-to-text (so the key never
+// reaches the browser) and relays partial and final transcripts back.
+// A minimal WebSocket server is written here because the app has no npm
+// dependencies.
+
+const maxLiveStreams = 6;
+const maxStreamSeconds = 120;
+const maxClientFrameBytes = 64 * 1024;
+let liveStreams = 0;
+
+// Medicine names and dosing words help recognition of the terms that matter
+// most in a clinic (Sarvam "keyterms", saaras:v4).
+const medicalKeyterms = [
+  "Paracetamol", "Dolo 650", "Crocin", "Calpol", "Ibuprofen", "Combiflam", "Aspirin", "Ecosprin",
+  "Diclofenac", "Amoxicillin", "Augmentin", "Azithromycin", "Cefixime", "Ciprofloxacin", "Doxycycline",
+  "Metronidazole", "Metformin", "Glimepiride", "Insulin", "Amlodipine", "Telmisartan", "Losartan",
+  "Atenolol", "Atorvastatin", "Rosuvastatin", "Clopidogrel", "Pantoprazole", "Omeprazole", "Rabeprazole",
+  "Ondansetron", "Domperidone", "Cetirizine", "Levocetirizine", "Montelukast", "Salbutamol", "Prednisolone",
+  "Dexamethasone", "Thyroxine", "Warfarin", "ORS", "milligram", "mg", "ml", "tablet", "capsule", "syrup",
+  "injection", "inhaler", "twice a day", "before food",
+];
+
+function wsAccept(key) {
+  return createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+}
+
+function wsFrame(opcode, payload) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  const length = data.length;
+  const header = length < 126 ? Buffer.from([0x80 | opcode, length])
+    : length < 65536 ? Buffer.from([0x80 | opcode, 126, length >> 8, length & 255])
+      : (() => { const h = Buffer.alloc(10); h[0] = 0x80 | opcode; h[1] = 127; h.writeBigUInt64BE(BigInt(length), 2); return h; })();
+  return Buffer.concat([header, data]);
+}
+
+function refuseUpgrade(socket, status, text) {
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+server.on("upgrade", (request, socket) => {
+  const url = new URL(request.url, "http://localhost");
+  if (url.pathname !== "/api/live" || request.headers.upgrade?.toLowerCase() !== "websocket") {
+    return refuseUpgrade(socket, 404, "Not Found");
+  }
+  const origin = request.headers.origin;
+  if (!apiKey) return refuseUpgrade(socket, 503, "Service Unavailable");
+  if (origin && origin !== `http://${request.headers.host}` && origin !== `https://${request.headers.host}`) {
+    return refuseUpgrade(socket, 403, "Forbidden");
+  }
+  const language = url.searchParams.get("language");
+  if (!speechLanguages.includes(language)) return refuseUpgrade(socket, 400, "Bad Request");
+  if (liveStreams >= maxLiveStreams) return refuseUpgrade(socket, 429, "Too Many Requests");
+  const key = request.headers["sec-websocket-key"];
+  if (!key) return refuseUpgrade(socket, 400, "Bad Request");
+
+  socket.write(["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+    `Sec-WebSocket-Accept: ${wsAccept(key)}`, "", ""].join("\r\n"));
+  socket.setNoDelay(true);
+  liveStreams += 1;
+
+  let closed = false;
+  const queue = [];
+  const send = (value) => { if (!closed && !socket.destroyed) socket.write(wsFrame(1, JSON.stringify(value))); };
+  const params = new URLSearchParams({
+    language_code: language === "od-IN" ? "or-IN" : language,
+    model: "saaras:v4",
+    stream_type: "fast",
+    silence_duration_ms: "900",
+    keyterms: JSON.stringify(medicalKeyterms),
+  });
+  const upstreamUrl = `${sarvamEndpoint.replace(/^http/, "ws")}/speech-to-text-realtime/ws?${params}`;
+  let upstream;
+  try {
+    upstream = new WebSocket(upstreamUrl, [`api-subscription-key.${apiKey}`]);
+  } catch {
+    upstream = null;
+  }
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    liveStreams -= 1;
+    clearTimeout(limit);
+    try { upstream?.close(); } catch { /* already closed */ }
+    if (!socket.destroyed) socket.end(wsFrame(8, Buffer.alloc(0)));
+  };
+  const limit = setTimeout(close, maxStreamSeconds * 1000);
+  if (!upstream) { send({ event: "error", message: "Live transcription is unavailable." }); return close(); }
+
+  upstream.onopen = () => { for (const message of queue.splice(0)) upstream.send(message); };
+  upstream.onmessage = (message) => {
+    let value;
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    if (["transcript.partial", "transcript.final", "vad.speech_start", "vad.speech_end", "session.end"].includes(value.event)) {
+      send({ event: value.event, text: value.text, language: value.language });
+    } else if (value.event === "error") {
+      console.warn(`Sarvam live transcription error: ${value.code || "unknown"}.`);
+      send({ event: "error", fatal: Boolean(value.is_fatal), message: "Live transcription had a problem." });
+    }
+  };
+  upstream.onerror = () => { send({ event: "error", fatal: true, message: "Live transcription could not be reached." }); close(); };
+  upstream.onclose = () => { send({ event: "closed" }); close(); };
+
+  const forward = (text) => {
+    let value;
+    try { value = JSON.parse(text); } catch { return; }
+    let message;
+    if (value.event === "audio_input" && typeof value.audio === "string" && value.audio.length <= 21_400) {
+      message = JSON.stringify({ event: "audio_input", audio: value.audio });
+    } else if (["end", "ping"].includes(value.event)) {
+      message = JSON.stringify({ event: value.event });
+    } else {
+      return;
+    }
+    if (upstream.readyState === 1) upstream.send(message);
+    else if (upstream.readyState === 0 && queue.length < 100) queue.push(message);
+  };
+
+  let buffer = Buffer.alloc(0);
+  socket.on("data", (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 2) {
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+      else if (length === 127) { if (buffer.length < 10) return; length = Number(buffer.readBigUInt64BE(2)); offset = 10; }
+      if (length > maxClientFrameBytes || !masked) { close(); return; }
+      if (buffer.length < offset + 4 + length) return;
+      const mask = buffer.subarray(offset, offset + 4);
+      const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length));
+      for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+      buffer = buffer.subarray(offset + 4 + length);
+      if (opcode === 1) forward(payload.toString("utf8"));
+      else if (opcode === 8) { close(); return; }
+      else if (opcode === 9 && !socket.destroyed) socket.write(wsFrame(10, payload));
+    }
+  });
+  socket.on("close", close);
+  socket.on("error", close);
 });
 
 server.listen(port, "0.0.0.0", () => {

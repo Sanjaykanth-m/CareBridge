@@ -2,6 +2,27 @@
 // or voice generation finishes. The microphone has its own input context.
 let outputContext;
 
+let analyser = null;
+let levelData = null;
+// Loudness of whatever Saathi is saying right now (0..1), for the orb.
+export function outputLevel() {
+  if (!analyser) return 0;
+  analyser.getFloatTimeDomainData(levelData);
+  let sum = 0;
+  for (const v of levelData) sum += v * v;
+  return Math.sqrt(sum / levelData.length);
+}
+
+function outputNode(context) {
+  if (!analyser || analyser.context !== context) {
+    analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    levelData = new Float32Array(analyser.fftSize);
+    analyser.connect(context.destination);
+  }
+  return analyser;
+}
+
 function contextForOutput() {
   const AudioOutput = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!AudioOutput) throw new Error('Audio playback is unavailable in this browser.');
@@ -192,7 +213,7 @@ export async function playSpeechAudio(bytes, { signal, onStart } = {}) {
     if (signal?.aborted) return cancel();
     try {
       source.buffer = audio;
-      source.connect(context.destination);
+      source.connect(outputNode(context));
       source.onended = () => finish();
       source.start();
       started = true;

@@ -39,7 +39,8 @@ jobs:
                   assert response.headers.get_content_type() == content_type, path
                   return response.read()
 
-          page = read("/", "text/html")
+          assert b"Meet <span" in read("/", "text/html")  # home is Saathi
+          page = read("/index.html", "text/html")
           assert b"<title>CareBridge" in page and b"Set up live visit" in page
           assert b'id="start-demo"' not in page
           assert b'src="/app.js"' in page and b'href="/styles.css"' in page
@@ -47,7 +48,8 @@ jobs:
                        "/local-transcription.js", "/transcription-worker.js", "/local-speech.js",
                        "/speech-output-worker.js", "/spoken-audio.js", "/transcript-quality.js",
                        "/recording-worklet.js", "/long-turn.js", "/conversation-summary.js",
-                       "/visit-summary-export.js", "/agent.js", "/live-listener.js"):
+                       "/visit-summary-export.js", "/agent.js", "/live-listener.js",
+                       "/landing-motion.js", "/live-stream.js", "/live-motion.js", "/vendor/gsap.min.js", "/vendor/lenis.min.js"):
               assert read(path, "text/javascript").strip(), path
           assert read("/styles.css", "text/css").strip()
           assert read("/agent.css", "text/css").strip()

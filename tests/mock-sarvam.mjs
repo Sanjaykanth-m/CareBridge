@@ -38,5 +38,7 @@ export function startMockSarvam(script, port = 4555, englishFor = {}) {
     }
     response.writeHead(404); response.end();
   });
+  // No realtime socket here: refuse it so the app falls back to uploading the recording.
+  server.on("upgrade", (request, socket) => socket.destroy());
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, calls, get turn() { return turn; } })));
 }

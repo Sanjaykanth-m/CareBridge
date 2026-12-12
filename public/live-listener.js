@@ -9,7 +9,7 @@ const frameSize = rate / 50; // 20 ms frames
 const preRollFrames = 15; // keep 300 ms before speech starts
 const startFrames = 4; // voiced frames within the last 6 needed to start
 const minVoicedFrames = 12; // ignore clicks and coughs under ~240 ms
-const maxFrames = 25 * 50; // cut very long turns at 25 s
+const maxFrames = 20 * 50; // hand over long speech in 20 s pieces (the transcription limit is 30 s)
 
 function frameRms(frame) {
   let sum = 0;
@@ -55,8 +55,10 @@ function toWav(frames) {
 }
 
 export class LiveListener {
-  constructor({ onUtterance, onLevel = () => {}, onSpeechStart = () => {}, silenceMs = 850 } = {}) {
+  constructor({ onUtterance, onLevel = () => {}, onSpeechStart = () => {}, onFrame = () => {}, silenceMs = 850, pauseMs = null } = {}) {
+    this.pauseMs = pauseMs; // optional function: how long a pause ends the speech right now
     this.onUtterance = onUtterance;
+    this.onFrame = onFrame;
     this.onLevel = onLevel;
     this.onSpeechStart = onSpeechStart;
     this.hangoverFrames = Math.round(silenceMs / 20);
@@ -139,6 +141,7 @@ export class LiveListener {
     const rms = frameRms(frame);
     this.onLevel(this.muted ? 0 : rms);
     if (this.muted) return;
+    this.onFrame(frame);
     const startLevel = Math.max(0.012, this.noiseFloor * 3.5);
     const keepLevel = Math.max(0.007, this.noiseFloor * 2.2);
     const voiced = rms >= (this.speech ? keepLevel : startLevel);
@@ -167,11 +170,14 @@ export class LiveListener {
     } else {
       speech.silence += 1;
     }
-    if (speech.silence >= this.hangoverFrames || speech.frames.length >= maxFrames) {
+    const tooLong = speech.frames.length >= maxFrames;
+    const hangover = this.pauseMs ? Math.round(this.pauseMs() / 20) : this.hangoverFrames;
+    if (speech.silence >= hangover || tooLong) {
       this.speech = null;
       if (speech.voiced < minVoicedFrames) return;
       const frames = speech.frames.slice(0, speech.frames.length - Math.max(0, speech.silence - 10));
-      this.onUtterance?.(toWav(frames), frames.length / 50);
+      // A piece cut for length is not the end of the turn: the speaker is still talking.
+      this.onUtterance?.(toWav(frames), frames.length / 50, tooLong && speech.silence < hangover);
     }
   }
 

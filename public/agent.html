@@ -3,110 +3,273 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Saathi by CareBridge: an AI interpreter that helps two people in a clinic understand each other across Indian languages.">
+  <meta name="description" content="Saathi by CareBridge.ai: an AI medical interpreter that helps two people in a clinic understand each other across Indian languages.">
   <meta name="theme-color" content="#f8f9f4">
-  <title>CareBridge · Saathi interpreter</title>
+  <title>CareBridge.ai · Saathi, your AI medical interpreter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="agent.css">
+  <link rel="stylesheet" href="vendor/lenis.css">
+  <script src="vendor/gsap.min.js" defer></script>
+  <script src="vendor/lenis.min.js" defer></script>
+  <script src="vendor/ScrollTrigger.min.js" defer></script>
+  <script type="module" src="home-story.js"></script>
   <script type="module" src="agent.js"></script>
 </head>
 <body class="agent-page">
   <header class="app-header">
     <div class="topbar">
-      <a class="brand" href="./" aria-label="CareBridge home">
+      <a class="brand" href="/" aria-label="CareBridge.ai home">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-        <span>CareBridge</span>
+        <span class="brand-name">CareBridge<em>.ai</em></span>
       </a>
       <div class="agent-top-actions">
-        <label class="auto-toggle" id="auto-toggle-label" hidden>
-          <input type="checkbox" id="auto-toggle"> Hands-free
-        </label>
-        <button class="button ghost" id="end-agent" type="button" hidden>End</button>
+        <div class="voice-switch" id="voice-switch" role="group" aria-label="Saathi’s voice" data-voice="female">
+          <svg class="voice-switch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a4.5 4.5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <button type="button" data-voice="female" aria-pressed="true">Female</button>
+          <button type="button" data-voice="male" aria-pressed="false">Male</button>
+        </div>
+        <button class="mini-start" id="mini-start" type="button" tabindex="-1">Start with Saathi →</button>
+        <button class="button ghost stop-button" id="end-agent" type="button" hidden>■ Stop</button>
       </div>
     </div>
   </header>
 
   <main class="agent-main">
     <section class="agent-start" id="agent-start">
-      <div class="hero-orb" aria-hidden="true"><span></span></div>
-      <p class="agent-kicker">CareBridge · Saathi</p>
-      <h1><span class="agent-name">Saathi</span>, your interpreter in the room.</h1>
-      <p class="lede">Two people, two languages, one phone. Saathi listens, checks what it heard and speaks to each person in their own language.</p>
-      <ul class="greeting-strip" aria-label="Supported languages">
-        <li lang="en">Hello</li><li lang="hi">नमस्ते</li><li lang="bn">নমস্কার</li><li lang="gu">નમસ્તે</li>
-        <li lang="kn">ನಮಸ್ಕಾರ</li><li lang="ml">നമസ്കാരം</li><li lang="mr">नमस्कार</li><li lang="or">ନମସ୍କାର</li>
-        <li lang="pa">ਸਤ ਸ੍ਰੀ ਅਕਾਲ</li><li lang="ta">வணக்கம்</li><li lang="te">నమస్కారం</li>
-      </ul>
-      <p class="choose-voice">Choose Saathi’s voice to begin</p>
-      <div class="voice-cards">
-        <div class="voice-card" data-voice="female">
-          <button class="voice-start" type="button" data-voice="female"><span class="voice-icon" aria-hidden="true">♀</span> Female voice <span aria-hidden="true">→</span></button>
-          <button class="voice-sample button ghost" type="button" data-sample="female">▶ Hear sample</button>
-        </div>
-        <div class="voice-card" data-voice="male">
-          <button class="voice-start" type="button" data-voice="male"><span class="voice-icon" aria-hidden="true">♂</span> Male voice <span aria-hidden="true">→</span></button>
-          <button class="voice-sample button ghost" type="button" data-sample="male">▶ Hear sample</button>
+      <div class="india-bg" aria-hidden="true"><i class="glow saffron"></i><i class="glow green"></i><i class="glow teal"></i></div>
+      <div class="hero-stage" id="hero-stage">
+        <svg class="rangoli" id="rangoli" viewBox="-200 -200 400 400" aria-hidden="true"></svg>
+        <ul class="orbit" id="orbit" aria-label="Hello in 11 Indian languages"><li lang="en">Hello</li><li lang="hi">नमस्ते</li><li lang="bn">নমস্কার</li><li lang="gu">નમસ્તે</li><li lang="kn">ನಮಸ್ಕಾರ</li><li lang="ml">നമസ്കാരം</li><li lang="mr">नमस्कार</li><li lang="or">ନମସ୍କାର</li><li lang="pa">ਸਤ ਸ੍ਰੀ ਅਕਾਲ</li><li lang="ta">வணக்கம்</li><li lang="te">నమస్కారం</li></ul>
+        <div class="hero-orb" id="hero-orb" aria-hidden="true">
+          <span class="hero-halo"></span><span class="ripple"></span><span class="ripple"></span><span class="ripple"></span>
+          <span class="hero-core"><i></i><i></i><i></i><i></i><i></i></span>
         </div>
       </div>
-      <details class="manual-languages" id="manual-details">
-        <summary>Choose languages myself</summary>
-        <div class="manual-grid">
-          <label>Person 1<select id="manual-a"></select></label>
-          <label>Person 2<select id="manual-b"></select></label>
-        </div>
-        <p class="mini">Then pick a voice above. Saathi will skip the hello step.</p>
-      </details>
+      <h1 id="hero-title">Meet <span class="agent-name">Saathi</span>,<br>your AI medical interpreter.</h1>
+      <p class="lede hero-fade">Saathi helps patients and care teams understand each other, in 11 Indian languages. One phone, two people, no app to install.</p>
+      <div class="hero-fade">
+        <button class="start-cta" id="start-saathi" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          Start with Saathi <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <ul class="hero-points hero-fade" aria-label="Highlights">
+        <li><b>11</b> Indian languages</li>
+        <li><b>🩺</b> Doctor reviews every dose</li>
+        <li><b>🎙</b> Hands-free, voice first</li>
+        <li><b>📱</b> No app to install</li>
+      </ul>
+      <p class="safety-note hero-fade">Made for clinics and hospitals. Saathi translates; it never gives medical advice.</p>
       <p class="visit-note" id="agent-readiness" role="status"></p>
     </section>
 
+    <div class="story" id="story">
+      <section class="story-how" id="story-how" aria-labelledby="how-title">
+        <div class="story-pin">
+          <p class="eyebrow">How Saathi works</p>
+          <h2 id="how-title">Two people. Two languages.<br><span class="hl">One Saathi.</span></h2>
+          <div class="chat-stage">
+            <div class="chat-col">
+              <p class="who">🩺 Doctor · English</p>
+              <p class="bubble doc b1">How many days have you had the fever?</p>
+              <p class="bubble doc heard b4">“For three days. I can’t sleep at night.”</p>
+            </div>
+            <div class="mini-orb" aria-hidden="true"><i></i><span></span></div>
+            <div class="chat-col">
+              <p class="who">🙂 Patient · தமிழ்</p>
+              <p class="bubble pat heard b2" lang="ta">“எத்தனை நாளா காய்ச்சல் இருக்கு?”</p>
+              <p class="bubble pat b3" lang="ta">மூணு நாளா. ராத்திரி தூக்கமே வரல.</p>
+            </div>
+          </div>
+          <p class="story-caption">Each person just talks. Saathi listens, translates and speaks, in about three seconds.</p>
+        </div>
+      </section>
+
+      <section class="story-safety" id="story-safety" aria-labelledby="safety-title">
+        <div class="story-pin">
+          <p class="eyebrow">Safety, built in</p>
+          <h2 id="safety-title">Every dose is checked<br><span class="hl">before it is spoken.</span></h2>
+          <div class="dose-card">
+            <p class="dose-label">🩺 Doctor, please review before Saathi says this</p>
+            <p class="dose-text">Please take <mark>Dolo</mark> <mark>650</mark> <mark>twice</mark> a day for <mark>five</mark> days.</p>
+            <p class="dose-check"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3.2L17 9"/></svg> Translation matches: Dolo · 650 · 2 · 5</p>
+            <p class="dose-stamp">Doctor approved</p>
+          </div>
+          <p class="story-caption">Medicine names and numbers are highlighted for the doctor, and Saathi translates them back to check nothing changed.</p>
+        </div>
+      </section>
+
+      <section class="story-numbers" aria-label="Saathi in numbers">
+        <div class="num"><b data-count="11">11</b><span>Indian languages</span></div>
+        <div class="num"><b>~<em data-count="3">3</em>s</b><span>from speaking to hearing the translation</span></div>
+        <div class="num"><b data-count="2">2</b><span>safety checks on every prescription</span></div>
+        <div class="num"><b data-count="0">0</b><span>apps to install</span></div>
+      </section>
+
+      <section class="story-everyone" id="story-everyone" aria-labelledby="everyone-title">
+        <div class="everyone-head">
+          <p class="eyebrow">Built for everyone</p>
+          <h2 id="everyone-title">Made for the people<br><span class="hl">who need it most.</span></h2>
+        </div>
+        <div class="cards-track" id="cards-track">
+          <article class="e-card c1"><span>👵</span><h3>Elderly patients</h3><p>They speak in their own language, the way they always have. No typing, no screens to learn.</p></article>
+          <article class="e-card c2"><span>📖</span><h3>Patients who can’t read</h3><p>Everything is spoken aloud. Nothing has to be read to be understood.</p></article>
+          <article class="e-card c3"><span>👨‍👩‍👧</span><h3>Family and caregivers</h3><p>A family member can agree and speak for the patient, and it is recorded that way.</p></article>
+          <article class="e-card c4"><span>🦻</span><h3>Hard of hearing</h3><p>Missed a word? Tap Again and Saathi repeats it, as many times as needed.</p></article>
+          <article class="e-card c5"><span>🩺</span><h3>Busy doctors</h3><p>Hands-free. Talk normally; review only the lines with medicines and doses.</p></article>
+        </div>
+      </section>
+
+      <section class="story-end">
+        <h2>Ready when <span class="hl">you are.</span></h2>
+        <p>Open it on any phone or laptop in the clinic. Tap once, and start talking.</p>
+        <button class="start-cta" id="start-saathi-2" type="button">Start with Saathi <span aria-hidden="true">→</span></button>
+      </section>
+    </div>
+
     <section class="agent-live" id="agent-live" hidden>
+      <div class="live-bg" aria-hidden="true"><i class="aurora"></i><i class="glow saffron"></i><i class="glow teal"></i><i class="dots"></i></div>
+      <div class="session-pill" id="session-pill" hidden><span class="live-dot"></span><span id="session-langs"></span><span class="session-time" id="session-time">0:00</span></div>
       <div class="orb-wrap">
-        <div class="orb" id="orb" data-state="idle" aria-hidden="true"><span></span></div>
+        <div class="orb-stage" id="orb-stage">
+          <i class="ring r1" aria-hidden="true"></i><i class="ring r2" aria-hidden="true"></i><i class="ring r3" aria-hidden="true"></i>
+          <div class="orb" id="orb" data-state="idle" aria-hidden="true"><span></span></div>
+          <button class="orb-cancel" id="orb-cancel" type="button" hidden aria-label="Stop: this translation is wrong" title="Wrong? Stop and remove it">✕</button>
+        </div>
         <p class="agent-state" id="agent-state" role="status">Starting…</p>
         <p class="agent-caption" id="agent-caption" aria-live="polite"></p>
-        <ul class="greeting-strip hello-strip" id="hello-strip" hidden>
-          <li lang="en">Hello, I’m …</li><li lang="hi">नमस्ते</li><li lang="bn">নমস্কার</li><li lang="gu">નમસ્તે</li>
-          <li lang="kn">ನಮಸ್ಕಾರ</li><li lang="ml">നമസ്കാരം</li><li lang="mr">नमस्कार</li><li lang="or">ନମସ୍କାର</li>
-          <li lang="pa">ਸਤ ਸ੍ਰੀ ਅਕਾਲ</li><li lang="ta">வணக்கம்</li><li lang="te">నమస్కారం</li>
-        </ul>
+        <div class="safety-chips" id="safety-chips" aria-live="polite"></div>
       </div>
+
+      <section class="setup" id="setup" hidden aria-labelledby="setup-title">
+        <p class="steps" aria-label="Step 1 of 2"><i class="on"></i><i></i><span>Step 1 of 2 · Language</span></p>
+        <div class="doctor-row">
+          <label for="doctor-language">Doctor / care team speaks</label>
+          <select id="doctor-language"></select>
+        </div>
+        <label class="ack" id="ack" hidden>
+          <input type="checkbox" id="ack-box">
+          <span><strong>One-time check for the doctor or care team:</strong> AI translation can make mistakes. I will confirm important medical details with the patient.</span>
+        </label>
+        <h2 id="setup-title">Patient, tap your language</h2>
+        <p class="setup-sub">Saathi will speak to you in this language.</p>
+        <div class="tiles" id="tiles" role="list"></div>
+        <button class="button ghost detect" id="detect" type="button">🎤 Not sure? Patient can just speak</button>
+      </section>
+
+      <section class="consent-card" id="consent" hidden aria-labelledby="consent-language">
+        <p class="steps" aria-label="Step 2 of 2"><i class="on"></i><i class="on"></i><span>Step 2 of 2 · Permission</span></p>
+        <div class="consent-icon" aria-hidden="true">🤝</div>
+        <p class="consent-language" id="consent-language"></p>
+        <p class="reading" id="consent-reading" aria-live="polite"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Saathi is reading this aloud</p>
+        <p class="consent-text" id="consent-text"></p>
+        <label class="caregiver">
+          <input type="checkbox" id="caregiver">
+          <span id="caregiver-text">I am a family member or caregiver, agreeing for the patient</span>
+        </label>
+        <div class="consent-actions">
+          <button class="consent-yes" id="consent-yes" type="button"><span aria-hidden="true">✓</span> <span id="consent-yes-text">Yes, I agree</span></button>
+          <button class="consent-no" id="consent-no" type="button"><span aria-hidden="true">✗</span> <span id="consent-no-text">No</span></button>
+        </div>
+        <div class="consent-links">
+          <button class="button ghost" id="consent-replay" type="button">🔊 Play again</button>
+          <button class="button ghost" id="consent-back" type="button">← Wrong language</button>
+        </div>
+        <p class="consent-english" id="consent-english"></p>
+      </section>
 
       <article class="pending" id="pending" hidden>
         <p class="pending-label" id="pending-label"></p>
+        <p class="pending-check" id="pending-check"></p>
         <p class="pending-text" id="pending-text"></p>
+        <div class="fix-pop" id="fix-pop" hidden>
+          <input id="fix-input" type="text" autocomplete="off" aria-label="Correct this word">
+          <div class="fix-chips" id="fix-chips"></div>
+          <div class="fix-actions">
+            <button type="button" class="fix-cancel" id="fix-cancel" aria-label="Cancel">✕</button>
+            <button type="button" class="fix-ok" id="fix-ok" aria-label="Apply">✓</button>
+          </div>
+        </div>
         <textarea id="pending-edit" rows="3" hidden></textarea>
+        <p class="pending-hint" id="pending-hint"></p>
         <div class="pending-actions">
-          <button class="button primary" id="pending-yes" type="button">✓ Correct, pass it on</button>
+          <button class="button primary" id="pending-yes" type="button">✓ Send</button>
           <button class="button" id="pending-no" type="button">↺ Say it again</button>
-          <button class="button ghost" id="pending-edit-button" type="button">Edit text</button>
+          <button class="button ghost" id="pending-edit-button" type="button">Edit</button>
+          <button class="button ghost" id="pending-hear" type="button">🔊 Hear it</button>
         </div>
       </article>
 
       <p class="agent-error" id="agent-error" role="alert" hidden></p>
 
-      <div class="talk-pad">
+      <form class="composer" id="composer" hidden>
+        <label class="composer-label" for="composer-text" id="composer-label"></label>
+        <textarea id="composer-text" rows="2" autocomplete="off"></textarea>
+        <div class="composer-actions">
+          <button class="button primary" id="composer-send" type="submit">➤ <span id="composer-send-text">Send</span></button>
+          <button class="button ghost" id="composer-cancel" type="button">Cancel</button>
+        </div>
+      </form>
+
+      <article class="latest" id="latest" hidden aria-live="polite">
+        <p class="latest-who" id="latest-who"></p>
+        <div class="latest-flags" id="latest-flags"></div>
+        <div class="latest-actions">
+          <button class="button ghost again-button" id="latest-again" type="button">🔊 <span id="latest-again-text">Again</span></button>
+        </div>
+      </article>
+
+      <div class="talk-pad" id="talk-pad" hidden>
         <div class="talk" id="talk-a" data-side="a">
           <button class="talk-button" type="button" data-side="a">
-            <span class="talk-who">Person 1</span>
-            <span class="talk-hint">Tap and say hello</span>
+            <span class="talk-icon" aria-hidden="true">🩺</span>
+            <span class="talk-who">Doctor</span>
+            <span class="talk-hint">Tap to speak</span>
           </button>
-          <select class="talk-language" data-side="a" aria-label="Person 1 language" hidden></select>
+          <div class="dictation" hidden>
+            <button class="dict-cancel" type="button" data-side="a" aria-label="Cancel: nothing is translated">✕</button>
+            <button class="dict-pause" type="button" data-side="a" aria-label="Pause listening">⏸</button>
+            <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="dict-status"></span>
+            <button class="dict-done" type="button" data-side="a" aria-label="Done: translate now">✓</button>
+          </div>
+          <button class="again-chip" type="button" data-side="a" hidden>🔊 <span>Again</span></button>
+          <button class="type-chip" type="button" data-side="a" aria-label="Doctor: type instead of speaking" hidden>⌨️ <span>Type</span></button>
+          <select class="talk-language" data-side="a" aria-label="Doctor language" hidden></select>
         </div>
         <div class="talk" id="talk-b" data-side="b">
           <button class="talk-button" type="button" data-side="b">
-            <span class="talk-who">Person 2</span>
-            <span class="talk-hint">Tap and say hello</span>
+            <span class="talk-icon" aria-hidden="true">🙂</span>
+            <span class="talk-who">Patient</span>
+            <span class="talk-hint">Tap to speak</span>
           </button>
-          <select class="talk-language" data-side="b" aria-label="Person 2 language" hidden></select>
+          <div class="dictation" hidden>
+            <button class="dict-cancel" type="button" data-side="b" aria-label="Cancel: nothing is translated">✕</button>
+            <button class="dict-pause" type="button" data-side="b" aria-label="Pause listening">⏸</button>
+            <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="dict-status"></span>
+            <button class="dict-done" type="button" data-side="b" aria-label="Done: translate now">✓</button>
+          </div>
+          <button class="again-chip" type="button" data-side="b" hidden>🔊 <span>Again</span></button>
+          <button class="type-chip" type="button" data-side="b" aria-label="Patient: type instead of speaking" hidden>⌨️ <span>Type</span></button>
+          <select class="talk-language" data-side="b" aria-label="Patient language" hidden></select>
         </div>
       </div>
 
-      <ol class="agent-log" id="agent-log" aria-label="Conversation"></ol>
+      <details class="history" id="history" hidden>
+        <summary id="history-summary">Conversation</summary>
+        <ol class="agent-log" id="agent-log" aria-label="Conversation"></ol>
+      </details>
     </section>
 
     <section class="agent-end" id="agent-end" hidden>
-      <h1>Conversation ended</h1>
+      <h1>Conversation summary</h1>
       <p class="lede">Nothing was saved. Download the transcript now if you need it.</p>
+      <div class="summary" id="agent-summary"></div>
+      <h2 class="summary-title">Full conversation</h2>
       <ol class="agent-log" id="agent-final-log"></ol>
       <div class="start-actions">
         <button class="button primary" id="agent-download" type="button">Download transcript</button>
