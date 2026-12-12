@@ -139,15 +139,22 @@ class ApiError extends Error {
 }
 
 async function api(path, body, isForm = false) {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: isForm ? {} : { 'Content-Type': 'application/json' },
-    body: isForm ? body : JSON.stringify(body),
-  });
-  let value = {};
-  try { value = await response.json(); } catch { /* handled below */ }
-  if (!response.ok) throw new ApiError(value.error || 'The voice service is unavailable. Try again.', value.code);
-  return value;
+  // A busy server (429) is retried quietly a few times before showing an error.
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: isForm ? {} : { 'Content-Type': 'application/json' },
+      body: isForm ? body : JSON.stringify(body),
+    });
+    let value = {};
+    try { value = await response.json(); } catch { /* handled below */ }
+    if (response.status === 429 && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1) + Math.random() * 300));
+      continue;
+    }
+    if (!response.ok) throw new ApiError(value.error || 'The voice service is unavailable. Try again.', value.code);
+    return value;
+  }
 }
 
 function base64ToBytes(base64) {
@@ -1563,10 +1570,11 @@ async function openSetup() {
   prepareLanguage(state.a.language);
   renderSetup();
   idleOrb();
-  // Fetch the notice in every other language now, so a tap shows it at once.
-  for (const code of Object.keys(LANGS)) {
-    if (code !== state.a.language) line('notice', code).catch(() => {});
-  }
+  // Fetch the notice in every other language now, so a tap shows it at once;
+  // two at a time, so the server is never flooded.
+  const codes = Object.keys(LANGS).filter((code) => code !== state.a.language);
+  const next = () => { const code = codes.shift(); if (code) line('notice', code).catch(() => {}).finally(next); };
+  next(); next();
   // No spoken intro: the doctor knows the app, so the tiles are ready at once.
   flash('Ask the patient to tap their language.');
   motion.tilesIn();

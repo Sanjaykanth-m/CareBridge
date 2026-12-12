@@ -16,7 +16,7 @@ const port = Number(process.env.PORT || 3000);
 const maxRecordingSeconds = transcriptionProvider === "elevenlabs" ? 120 : 30;
 const maxRecordingBytes = 4_500_000;
 const maxSpeechBytes = 8_000_000;
-const maxLiveRequests = 8;
+const maxLiveRequests = 32; // several clinics/testers at once; Sarvam calls are I/O-bound
 const sarvamVoices = { female: "priya", male: "shubh" };
 const sarvamEndpoint = process.env.SARVAM_ENDPOINT?.trim() || "https://api.sarvam.ai";
 let liveRequests = 0;
