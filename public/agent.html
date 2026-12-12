@@ -70,7 +70,7 @@
       <section class="story-how" id="story-how" aria-labelledby="how-title">
         <div class="story-pin">
           <p class="eyebrow">How Saathi works</p>
-          <h2 id="how-title">Two people. Two languages.<br><span class="hl">One Saathi.</span></h2>
+          <h2 id="how-title">Two people. Any two languages.<br><span class="hl">One Saathi.</span></h2>
           <div class="chat-stage">
             <div class="chat-col">
               <p class="who">🩺 Doctor · English</p>
@@ -79,34 +79,66 @@
             </div>
             <div class="mini-orb" aria-hidden="true"><i></i><span></span></div>
             <div class="chat-col">
-              <p class="who">🙂 Patient · தமிழ்</p>
-              <p class="bubble pat heard b2" lang="ta">“எத்தனை நாளா காய்ச்சல் இருக்கு?”</p>
-              <p class="bubble pat b3" lang="ta">மூணு நாளா. ராத்திரி தூக்கமே வரல.</p>
+              <p class="who">🙂 Patient · <span id="how-lang">தமிழ்</span></p>
+              <p class="bubble pat heard b2" lang="ta"><span class="swap" id="how-q">“உனக்கு எத்தனை நாட்களாக காய்ச்சல் இருக்கிறது?”</span></p>
+              <p class="bubble pat b3" lang="ta"><span class="swap" id="how-a">மூன்று நாட்களாக, என்னால் இரவில் தூங்க முடியவில்லை.</span></p>
             </div>
           </div>
+          <ul class="lang-strip" id="lang-strip" aria-label="Languages"></ul>
           <p class="story-caption">Each person just talks. Saathi listens, translates and speaks, in about three seconds.</p>
         </div>
       </section>
 
       <section class="story-safety" id="story-safety" aria-labelledby="safety-title">
         <div class="story-pin">
-          <p class="eyebrow">Safety, built in</p>
-          <h2 id="safety-title">Every dose is checked<br><span class="hl">before it is spoken.</span></h2>
+          <p class="eyebrow">Clinical safety, built in</p>
+          <h2 id="safety-title">Every medical term is checked<br><span class="hl">before it is spoken.</span></h2>
           <div class="dose-card">
             <p class="dose-label">🩺 Doctor, please review before Saathi says this</p>
             <p class="dose-text">Please take <mark>Dolo</mark> <mark>650</mark> <mark>twice</mark> a day for <mark>five</mark> days.</p>
             <p class="dose-check"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3.2L17 9"/></svg> Translation matches: Dolo · 650 · 2 · 5</p>
             <p class="dose-stamp">Doctor approved</p>
           </div>
-          <p class="story-caption">Medicine names and numbers are highlighted for the doctor, and Saathi translates them back to check nothing changed.</p>
+          <p class="story-caption">Medicines, doses, how often and for how long are highlighted for the doctor to approve. Saathi also translates them back to check nothing changed. Warnings like allergies or chest pain are flagged on screen.</p>
         </div>
       </section>
 
       <section class="story-numbers" aria-label="Saathi in numbers">
         <div class="num"><b data-count="11">11</b><span>Indian languages</span></div>
         <div class="num"><b>~<em data-count="3">3</em>s</b><span>from speaking to hearing the translation</span></div>
-        <div class="num"><b data-count="2">2</b><span>safety checks on every prescription</span></div>
+        <div class="num"><b data-count="2">2</b><span>safety checks on every medical line</span></div>
         <div class="num"><b data-count="0">0</b><span>apps to install</span></div>
+      </section>
+
+      <section class="story-features" aria-labelledby="features-title">
+        <p class="eyebrow">Everything Saathi does</p>
+        <h2 id="features-title">Small details that make<br><span class="hl">a real conversation work.</span></h2>
+        <div class="bento">
+          <article class="f big"><span>🎙</span><h3>Hands-free turn-taking</h3><p>Saathi knows whose turn it is and opens the right microphone by itself. Nobody has to press a button to talk.</p></article>
+          <article class="f"><span>🗣</span><h3>11 Indian languages</h3><p>Voice in and voice out, with a female or male voice.</p></article>
+          <article class="f"><span>⏳</span><h3>Waits like an interpreter</h3><p>Pause to think, then keep talking. Your words stay one sentence.</p></article>
+          <article class="f"><span>✍️</span><h3>Consent in their language</h3><p>The patient hears what Saathi is and agrees by voice or tap.</p></article>
+          <article class="f"><span>🩺</span><h3>Doctor reviews medical lines</h3><p>Tap any highlighted word to fix it before it is spoken.</p></article>
+          <article class="f"><span>🔁</span><h3>Translation double-check</h3><p>Medicines and numbers are translated back and compared.</p></article>
+          <article class="f"><span>⚠️</span><h3>Patient alerts</h3><p>Allergy, pregnancy, chest pain, bleeding and more are flagged for the doctor.</p></article>
+          <article class="f"><span>🔊</span><h3>Again, Pause, Stop</h3><p>Repeat a line, pause without losing words, or stop a wrong translation.</p></article>
+          <article class="f"><span>⌨️</span><h3>Type when it’s noisy</h3><p>The doctor can type a sentence instead of speaking it.</p></article>
+          <article class="f big"><span>📋</span><h3>Summary and transcript</h3><p>A clear summary of the visit, the safety notes and the full two-language transcript, ready to download.</p></article>
+        </div>
+      </section>
+
+      <section class="story-privacy" aria-labelledby="privacy-title">
+        <div class="privacy-card">
+          <div class="lock" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="10" y="21" width="28" height="21" rx="6"/><path d="M16 21v-6a8 8 0 0 1 16 0v6"/><circle cx="24" cy="31" r="2.6"/></svg></div>
+          <p class="eyebrow">Privacy first</p>
+          <h2 id="privacy-title">We never store <span class="hl">your voice.</span></h2>
+          <ul class="privacy-points">
+            <li><b>No recordings kept.</b> Speech goes over an encrypted connection to our speech partner only to be translated. CareBridge keeps no audio.</li>
+            <li><b>Consent before anything.</b> Saathi explains itself in the patient’s language and waits for a yes.</li>
+            <li><b>No app, no login.</b> Nothing to install, no account and no personal profile.</li>
+            <li><b>The transcript stays with the doctor.</b> It lives on this device and is only saved if the doctor downloads it.</li>
+          </ul>
+        </div>
       </section>
 
       <section class="story-everyone" id="story-everyone" aria-labelledby="everyone-title">
@@ -114,13 +146,19 @@
           <p class="eyebrow">Built for everyone</p>
           <h2 id="everyone-title">Made for the people<br><span class="hl">who need it most.</span></h2>
         </div>
-        <div class="cards-track" id="cards-track">
+        <div class="gallery-nav">
+          <button type="button" class="paddle" id="paddle-prev" aria-label="Previous">‹</button>
+          <button type="button" class="paddle" id="paddle-next" aria-label="Next">›</button>
+        </div>
+        <div class="cards-track" id="cards-track" data-lenis-prevent-horizontal tabindex="0" aria-label="Who Saathi helps. Swipe sideways.">
+          <article class="e-card c0"><span>🌏</span><h3>Don’t speak the local language?</h3><p>A worker who moved from another state, a family travelling for treatment, a doctor posted far from home. Saathi has you covered.</p></article>
           <article class="e-card c1"><span>👵</span><h3>Elderly patients</h3><p>They speak in their own language, the way they always have. No typing, no screens to learn.</p></article>
           <article class="e-card c2"><span>📖</span><h3>Patients who can’t read</h3><p>Everything is spoken aloud. Nothing has to be read to be understood.</p></article>
           <article class="e-card c3"><span>👨‍👩‍👧</span><h3>Family and caregivers</h3><p>A family member can agree and speak for the patient, and it is recorded that way.</p></article>
           <article class="e-card c4"><span>🦻</span><h3>Hard of hearing</h3><p>Missed a word? Tap Again and Saathi repeats it, as many times as needed.</p></article>
-          <article class="e-card c5"><span>🩺</span><h3>Busy doctors</h3><p>Hands-free. Talk normally; review only the lines with medicines and doses.</p></article>
+          <article class="e-card c5"><span>🩺</span><h3>Busy doctors</h3><p>Hands-free. Talk normally; review only the lines with medical terms.</p></article>
         </div>
+        <div class="gallery-dots" id="gallery-dots" aria-hidden="true"></div>
       </section>
 
       <section class="story-end">

@@ -13,7 +13,70 @@ function start() {
   $('start-saathi').click();
 }
 
+// The patient's side of the demo cycles through languages (translated by Sarvam).
+const DEMO = [
+  ['ta', 'தமிழ்', 'உனக்கு எத்தனை நாட்களாக காய்ச்சல் இருக்கிறது?', 'மூன்று நாட்களாக, என்னால் இரவில் தூங்க முடியவில்லை.'],
+  ['hi', 'हिन्दी', 'आपको कितने दिनों से बुखार है?', 'तीन दिनों से। मैं रात को सो नहीं पाती।'],
+  ['bn', 'বাংলা', 'আপনার কত দিন ধরে জ্বর হয়েছে?', 'তিন দিন ধরে। রাতে আমার ঘুম আসে না।'],
+  ['te', 'తెలుగు', 'నీకు ఎన్ని రోజులుగా జ్వరం ఉంది?', 'మూడు రోజులుగా. నాకు రాత్రిళ్ళు నిద్ర పట్టడం లేదు.'],
+  ['mr', 'मराठी', 'किती दिवसांपासून तुला ताप आहे?', 'तीन दिवसांपासून. मला रात्री झोप येत नाही.'],
+  ['kn', 'ಕನ್ನಡ', 'ನಿಮಗೆ ಎಷ್ಟು ದಿನಗಳಿಂದ ಜ್ವರವಿದೆ?', 'ಮೂರು ದಿನಗಳಿಂದ. ನನಗೆ ರಾತ್ರಿ ನಿದ್ದೆ ಬರುತ್ತಿಲ್ಲ.'],
+  ['ml', 'മലയാളം', 'നിങ്ങൾക്ക് എത്ര ദിവസമായി പനിയുണ്ട്?', 'മൂന്ന് ദിവസമായി. എനിക്ക് രാത്രി ഉറങ്ങാൻ കഴിയുന്നില്ല.'],
+  ['gu', 'ગુજરાતી', 'તમને કેટલા દિવસથી તાવ છે?', 'ત્રણ દિવસથી. હું રાત્રે ઊંઘી શકતી નથી.'],
+  ['pa', 'ਪੰਜਾਬੀ', 'ਤੈਨੂੰ ਕਿੰਨੇ ਦਿਨਾਂ ਤੋਂ ਬੁਖਾਰ ਹੈ?', 'ਤਿੰਨ ਦਿਨਾਂ ਤੋਂ। ਮੈਨੂੰ ਰਾਤ ਨੂੰ ਨੀਂਦ ਨਹੀਂ ਆਉਂਦੀ।'],
+  ['or', 'ଓଡ଼ିଆ', 'ତୁମକୁ କେତେ ଦିନ ହେଲା ଜ୍ୱର ହୋଇଛି?', 'ତିନି ଦିନ ଧରି। ମୁଁ ରାତିରେ ଶୋଇପାରୁନାହିଁ।'],
+];
+
+function languageCycle() {
+  const strip = $('lang-strip');
+  if (!strip) return;
+  strip.replaceChildren(...DEMO.map(([code, name]) => { const li = document.createElement('li'); li.lang = code; li.textContent = name; return li; }));
+  let i = 0;
+  const show = (n) => {
+    const [code, name, q, a] = DEMO[n];
+    $('how-lang').textContent = name;
+    $('how-q').textContent = `“${q}”`;
+    $('how-a').textContent = a;
+    document.querySelectorAll('#story-how .bubble.pat').forEach((b) => { b.lang = code; });
+    [...strip.children].forEach((li, k) => li.classList.toggle('on', k === n));
+  };
+  show(0);
+  if (reduced) return;
+  setInterval(() => {
+    if (document.hidden || $('agent-start').hidden) return;
+    i = (i + 1) % DEMO.length;
+    const parts = document.querySelectorAll('#story-how .swap, #how-lang');
+    parts.forEach((el) => el.classList.add('out'));
+    setTimeout(() => { show(i); parts.forEach((el) => el.classList.remove('out')); }, 350);
+  }, 2600);
+}
+
+// "Built for everyone": a real sideways gallery. Trackpad swipe, drag on a
+// phone, or the ‹ › buttons all move it.
+function gallery() {
+  const track = $('cards-track');
+  if (!track) return;
+  const step = () => (track.querySelector('.e-card')?.getBoundingClientRect().width || 300) + 22;
+  $('paddle-prev')?.addEventListener('click', () => track.scrollBy({ left: -step(), behavior: 'smooth' }));
+  $('paddle-next')?.addEventListener('click', () => track.scrollBy({ left: step(), behavior: 'smooth' }));
+  const cards = [...track.querySelectorAll('.e-card')];
+  const dots = $('gallery-dots');
+  dots?.replaceChildren(...cards.map(() => document.createElement('i')));
+  const update = () => {
+    const near = cards.reduce((best, card, k) => (Math.abs(card.offsetLeft - track.scrollLeft - cards[0].offsetLeft) < Math.abs(cards[best].offsetLeft - track.scrollLeft - cards[0].offsetLeft) ? k : best), 0);
+    const end = track.scrollLeft > track.scrollWidth - track.clientWidth - 8;
+    [...(dots?.children || [])].forEach((d, k) => d.classList.toggle('on', end ? k === cards.length - 1 : k === near));
+    $('paddle-prev').disabled = track.scrollLeft < 8;
+    $('paddle-next').disabled = track.scrollLeft > track.scrollWidth - track.clientWidth - 8;
+  };
+  track.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  update();
+}
+
 function init() {
+  languageCycle();
+  gallery();
   $('start-saathi-2')?.addEventListener('click', start);
   $('mini-start')?.addEventListener('click', start);
   const gsap = window.gsap;
@@ -72,12 +135,10 @@ function init() {
     });
     gsap.from('.story-numbers .num', { y: 50, opacity: 0, stagger: 0.12, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.story-numbers', start: 'top 80%', once: true } });
 
-    // Built for everyone: on wide screens the cards slide sideways as you scroll.
-    if (wide) {
-      const track = $('cards-track');
-      gsap.to(track, { x: () => -(track.scrollWidth - track.parentElement.clientWidth + 40), ease: 'none',
-        scrollTrigger: { trigger: '#story-everyone', start: 'top top', end: () => `+=${track.scrollWidth}`, pin: true, scrub: 0.6, invalidateOnRefresh: true } });
-    }
+    gsap.from('.story-features .f', { y: 50, opacity: 0, stagger: 0.07, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.bento', start: 'top 80%', once: true } });
+    gsap.from('.privacy-card', { y: 60, opacity: 0, scale: 0.96, duration: 0.9, ease: 'power3.out', scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
+    gsap.from('.privacy-points li', { x: -24, opacity: 0, stagger: 0.12, duration: 0.6, delay: 0.3, ease: 'power2.out', scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
+    gsap.fromTo('.lock path', { y: -6 }, { y: 0, duration: 0.6, ease: 'bounce.out', delay: 0.6, scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
     gsap.from('.e-card', { y: 60, opacity: 0, stagger: 0.1, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '#story-everyone', start: 'top 75%', once: true } });
 
     gsap.from('.story-end > *', { y: 40, opacity: 0, stagger: 0.12, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.story-end', start: 'top 80%', once: true } });
