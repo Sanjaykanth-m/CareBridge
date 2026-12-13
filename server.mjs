@@ -1,3 +1,5 @@
+import { protect, restore } from "./public/term-lock.js";
+import { azure, azureTranscribe, azureTranslate, azureSpeak, azureVoiceList } from "./azure.mjs";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -133,7 +135,28 @@ function requireSameOrigin(request) {
   }
 }
 
-async function sarvam(path, body) {
+// One quiet retry when Sarvam is unreachable or returns a server error, so a
+// single network blip never stops a visit. Credits, key and busy errors are
+// not retried. Each step has its own time limit.
+async function sarvam(path, body, { timeoutMs = 20_000, retry = true, retryTimeout = true } = {}) {
+  try {
+    return await sarvamOnce(path, body, timeoutMs);
+  } catch (error) {
+    if (!retry || !error?.retryable || (error.timeout && !retryTimeout)) throw error;
+    stats.retries++;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return sarvamOnce(path, body, timeoutMs);
+  }
+}
+
+const stats = { retries: 0, lockFailures: 0, lockedTerms: 0, backupTranslations: 0 };
+
+function retryable(error) {
+  error.retryable = true;
+  return error;
+}
+
+async function sarvamOnce(path, body, timeoutMs) {
   const form = body instanceof FormData;
   let response;
   try {
@@ -144,10 +167,12 @@ async function sarvam(path, body) {
         ...(form ? {} : { "Content-Type": "application/json" }),
       },
       body: form ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch {
-    throw new RequestError(503, "provider_unavailable", "The voice service could not be reached. Try again.");
+  } catch (cause) {
+    const error = retryable(new RequestError(503, "provider_unavailable", "The voice service could not be reached. Try again."));
+    error.timeout = cause?.name === "TimeoutError";
+    throw error;
   }
 
   if (!response.ok) {
@@ -162,13 +187,56 @@ async function sarvam(path, body) {
     if (response.status === 429) {
       throw new RequestError(429, "rate_limited", "The voice service is busy. Wait a moment and try again.");
     }
-    throw new RequestError(502, "provider_unavailable", "The voice service could not complete this request. Try again.");
+    throw retryable(new RequestError(502, "provider_unavailable", "The voice service could not complete this request. Try again."));
   }
   try {
     return await response.json();
   } catch {
     throw new RequestError(502, "provider_unavailable", "The voice service returned an unreadable reply. Try again.");
   }
+}
+
+// Demo switch: the app's hidden "Simulate outage" menu sends this header so
+// judges can watch the fallbacks take over. It only makes a request fail.
+function simulated(request, service) {
+  return String(request.headers["x-simulate-outage"] || "").split(",").includes(service);
+}
+function simulatedOutage() {
+  const error = new RequestError(503, "provider_unavailable", "The voice service is unavailable (simulated outage).");
+  error.retryable = true;
+  return error;
+}
+
+// Provider ladder with a circuit breaker: Sarvam first; on an outage, Azure
+// (when configured). After 2 Sarvam failures in a row the step goes straight
+// to Azure for 60 s, then Sarvam is tried again.
+const breaker = { stt: { fails: 0, until: 0 }, translate: { fails: 0, until: 0 }, tts: { fails: 0, until: 0 } };
+// Anything that stops Sarvam answering (down, slow, out of credits, key
+// refused) moves the step to the backup provider.
+function isOutage(error) {
+  return Boolean(error?.retryable) || [502, 503, 504].includes(error?.status);
+}
+// Billing and key errors hit every Sarvam model alike: no point trying another.
+function isAccountError(error) {
+  return error?.code === "voice_credits_unavailable" || error?.code === "key_rejected";
+}
+async function ladder(request, service, primary, backup) {
+  const state = breaker[service];
+  const open = backup && Date.now() < state.until;
+  if (!open) {
+    try {
+      if (simulated(request, service)) throw simulatedOutage();
+      const value = await primary();
+      state.fails = 0;
+      return { value, provider: "sarvam" };
+    } catch (error) {
+      if (!backup || !isOutage(error) || error?.looping) throw error;
+      state.fails++;
+      if (state.fails >= 2) state.until = Date.now() + 60_000;
+    }
+  }
+  const value = await backup();
+  return { value, provider: "azure", breakerOpen: open };
 }
 
 async function transcribe(request) {
@@ -217,13 +285,25 @@ async function transcribe(request) {
   audio.set("language_code", language);
   audio.set("model", "saaras:v4");
   audio.set("mode", "codemix");
-  const result = await sarvam("/speech-to-text", audio);
+  const started = Date.now();
+  // Azure cannot detect the language: with "auto" it uses the expected one (hint).
+  const hint = autoDetect && textLanguages.includes(fields.get("hint")) ? fields.get("hint") : null;
+  const backup = azure.speech && (!autoDetect || hint)
+    ? async () => azureTranscribe(Buffer.from(await file.arrayBuffer()), autoDetect ? hint : language)
+    : null;
+  const step = await ladder(request, "stt", () => sarvam("/speech-to-text", audio, { timeoutMs: 15_000 }), backup);
+  if (step.provider === "azure") {
+    return { ...step.value, text: requireProviderText(step.value.text, "no_speech", "I didn’t hear that clearly. Please speak again."), provider: "azure", ms: Date.now() - started };
+  }
+  const result = step.value;
   const text = requireProviderText(result?.transcript, "no_speech", "I didn’t hear that clearly. Please speak again.");
   const detected = typeof result?.language_code === "string" ? result.language_code : null;
   return {
     text,
     language: detected && textLanguages.includes(detected) ? detected : autoDetect ? null : language,
     languageProbability: typeof result?.language_probability === "number" ? result.language_probability : null,
+    provider: "sarvam",
+    ms: Date.now() - started,
   };
 }
 
@@ -234,14 +314,149 @@ async function translate(request) {
   const target = requireLanguage(payload.target);
   if (source === target) return { text };
 
-  const result = await sarvam("/translate", {
-    input: text,
-    source_language_code: source,
-    target_language_code: target,
-    model: "sarvam-translate:v1",
-    mode: "formal",
-  });
-  return { text: requireProviderText(result?.translated_text, "empty_translation", "No translation was returned. Try again.") };
+  const started = Date.now();
+  // Fallback ladder: Sarvam-Translate, then Sarvam's Mayura model.
+  let model = "sarvam-translate:v1";
+  const one = async (input, name) => {
+    if (name !== "sarvam-translate:v1" && simulated(request, "translate-backup")) throw simulatedOutage();
+    const result = await sarvam("/translate", {
+      input,
+      source_language_code: source,
+      target_language_code: target,
+      model: name,
+      mode: "formal",
+    }, { timeoutMs: /⟦\d+⟧/.test(input) ? 4_000 : 7_000, retryTimeout: false }).catch((error) => {
+      // Timing out on a masked line is the model looping on the tokens, not an outage.
+      if (error?.timeout && /⟦\d+⟧/.test(input)) error.looping = true;
+      throw error;
+    });
+    return requireProviderText(result?.translated_text, "empty_translation", "No translation was returned. Try again.");
+  };
+  // Ladder: Sarvam-Translate -> Azure Translator (if configured) -> Sarvam Mayura.
+  const run = async (input) => {
+    if (model === "sarvam-translate:v1") {
+      try {
+        const step = await ladder(request, "translate", () => one(input, model), azure.translate ? () => azureTranslate(input, source, target) : null);
+        if (step.provider === "azure") model = "azure-translator";
+        return step.value;
+      } catch (error) {
+        if (!isOutage(error) || isAccountError(error) || error?.looping) throw error;
+        model = "mayura:v1";
+        stats.backupTranslations++;
+      }
+    } else if (model === "azure-translator") {
+      return azureTranslate(input, source, target);
+    }
+    return one(input, model);
+  };
+
+  // Lock medicine names and numbers so the translator cannot change them.
+  const lock = protect(text);
+  if (!lock.terms.length) { const plain = await run(text); return { text: plain, locked: 0, model, ms: Date.now() - started }; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let out;
+    try {
+      out = await run(lock.masked);
+    } catch (error) {
+      // A slow answer with tokens is usually the model looping on them:
+      // go straight to a plain translation instead of waiting again.
+      if (!error?.timeout) throw error;
+      break;
+    }
+    const back = restore(out, lock.terms);
+    if (back.ok) {
+      stats.lockedTerms += lock.terms.length;
+      return { text: back.text, locked: lock.terms.length, terms: lock.terms, model, ms: Date.now() - started };
+    }
+  }
+  // The lock did not survive twice: translate the plain text and ask the
+  // doctor to review this line (the back-translation check still runs).
+  stats.lockFailures++;
+  const plain = await run(text);
+  return { text: plain, locked: 0, lockFailed: true, model, ms: Date.now() - started };
+}
+
+// Doctor's dictated or typed prescription -> structured rows. A fast chat
+// model reads it; the browser double-checks timing words with its own rules.
+const PRESCRIPTION_PROMPT = `You turn a doctor's dictated or typed prescription into JSON. Reply with JSON only, no prose:
+{"medicines":[{"name":"","strength":"","dose":"","slots":["morning","afternoon","night"],"food":"before|after|","days":0,"when_needed":false}]}
+Rules:
+- One entry per real medicine. Keep the name exactly as the doctor said it (brand stays brand: "Pantop" stays "Pantop", never change to a generic). Fix only clear mishearings ("Pentop" -> "Pantop", "Dollo" -> "Dolo").
+- "name" has no numbers. Put the number after the name (500, 650, 40 mg) in "strength".
+- "dose" is how many per time: "1 tablet", "2 tablets", "5 ml", "half tablet". Empty if not said.
+- Timing: once a day / OD = ["morning"]; twice a day / BD / 1-0-1 = ["morning","night"]; thrice / TDS / 1-1-1 = ["morning","afternoon","night"]; night / bedtime / HS / dinner = ["night"]; breakfast = ["morning"]; lunch = ["afternoon"]. Words like night, dinner, breakfast, lunch are timing for the medicine just before them, never a medicine.
+- food: before food / empty stomach / AC = "before"; after food / after dinner / PC = "after".
+- days: number of days (1 week = 7, 1 month = 30). 0 if not said.
+- when_needed true for SOS / if needed / if fever.
+- Ignore filler words (uh, um, okay, so, also, then) and anything that is not a medicine instruction.
+Example: "Dolo 650 1-0-1 after food x5d, Pantop 40 OD before breakfast for a week"
+-> {"medicines":[{"name":"Dolo","strength":"650","dose":"","slots":["morning","night"],"food":"after","days":5,"when_needed":false},{"name":"Pantop","strength":"40","dose":"","slots":["morning"],"food":"before","days":7,"when_needed":false}]}`;
+
+async function prescription(request) {
+  const payload = await readJson(request);
+  const text = requireText(payload.text, 2_000);
+  const result = await sarvam("/v1/chat/completions", {
+    model: "sarvam-105b-conversations",
+    messages: [{ role: "system", content: PRESCRIPTION_PROMPT }, { role: "user", content: text }],
+    temperature: 0,
+    max_tokens: 800,
+  }, { timeoutMs: 8_000, retry: false });
+  const content = String(result?.choices?.[0]?.message?.content || "").replace(/^\s*```(?:json)?|```\s*$/g, "");
+  let medicines;
+  try {
+    medicines = JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)).medicines;
+  } catch {
+    throw new RequestError(502, "unreadable", "The prescription could not be read.");
+  }
+  if (!Array.isArray(medicines)) throw new RequestError(502, "unreadable", "The prescription could not be read.");
+  const clean = (value, max = 60) => String(value ?? "").replace(/[<>]/g, "").trim().slice(0, max);
+  return {
+    medicines: medicines.slice(0, 12).map((m) => ({
+      name: clean(m?.name),
+      strength: clean(m?.strength, 20),
+      dose: clean(m?.dose, 30),
+      slots: (Array.isArray(m?.slots) ? m.slots : []).filter((slot) => ["morning", "afternoon", "night"].includes(slot)),
+      food: ["before", "after"].includes(m?.food) ? m.food : "",
+      days: Number.isFinite(Number(m?.days)) && Number(m.days) > 0 ? Math.min(365, Math.round(Number(m.days))) : 0,
+      whenNeeded: Boolean(m?.when_needed),
+    })).filter((m) => m.name),
+  };
+}
+
+const SUMMARY_PROMPT = `You are a clinical scribe. From a doctor-patient visit (interpreted by an AI between two languages), write a short, factual visit summary. Reply with JSON only:
+{"patient_name":"the patient's name only if it was clearly said in the visit, else empty","patient_age":"the patient's age in years as digits only if it was said, else empty","title":"3 to 6 word title naming the main complaint, without the name","overview":"one sentence","reported":["what the patient said: symptoms, duration, history"],"findings":["examination findings and vitals from the doctor's notes"],"plan":["advice and treatment the doctor gave, not the medicines list"],"follow_up":["tests ordered, follow-up visit, things still pending"],"warnings":["allergies, red flags, safety concerns"],"patient":["3 to 5 very simple, respectful sentences for the patient (polite form, e.g. "Please come back in 3 days"), second person, plain words, no jargon: what is wrong, what to do at home, tests, when to come back"]}
+Rules: use ONLY facts that are written in the visit text below. Never invent symptoms, durations, findings, vitals, advice, tests or follow-up that nobody said. If the visit is short or has no medical content, say exactly that in "overview" (e.g. "Only greetings were exchanged; no symptoms were discussed."), use a title like "Short visit, no symptoms discussed", and leave the other lists empty, with "patient" holding at most one plain sentence. Never invent a diagnosis or dose; empty array when nothing; keep each item under 20 words; medicines are listed separately, so never name medicines or doses in any field.`;
+
+async function summary(request) {
+  const payload = await readJson(request);
+  const text = requireText(payload.text, 14_000);
+  const result = await sarvam("/v1/chat/completions", {
+    model: "sarvam-105b-conversations",
+    messages: [{ role: "system", content: SUMMARY_PROMPT }, { role: "user", content: text }],
+    temperature: 0.2,
+    max_tokens: 1500,
+  }, { timeoutMs: 12_000 });
+  const content = String(result?.choices?.[0]?.message?.content || "");
+  let value;
+  try {
+    value = JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1));
+  } catch {
+    throw new RequestError(502, "unreadable", "The summary could not be written. Try again.");
+  }
+  const clean = (item) => String(item ?? "").replace(/[<>]/g, "").trim().slice(0, 300);
+  const list = (items) => (Array.isArray(items) ? items : []).map(clean).filter(Boolean).slice(0, 10);
+  return {
+    title: clean(value.title).slice(0, 80) || "Clinic visit",
+    patientName: clean(value.patient_name).slice(0, 40),
+    patientAge: (clean(value.patient_age).match(/\d{1,3}/) || [""])[0],
+    overview: clean(value.overview),
+    reported: list(value.reported),
+    findings: list(value.findings),
+    plan: list(value.plan),
+    followUp: list(value.follow_up),
+    warnings: list(value.warnings),
+    patient: list(value.patient),
+  };
 }
 
 async function speak(request, response) {
@@ -255,16 +470,19 @@ async function speak(request, response) {
       .some((value) => value.trim().toLowerCase() === "audio/mpeg");
     return elevenLabsSpeech(text, language, streamAudio ? response : undefined);
   }
-  const result = await sarvam("/text-to-speech", {
-    text,
-    language_code: language,
-    model: "bulbul:v3",
-    output_audio_codec: "wav",
-    pace,
-    ...(speaker ? { speaker } : {}),
-  });
-  const audio = requireProviderText(result?.audios?.[0], "empty_audio", "Spoken playback is unavailable. Try again.");
-  return { audio, mimeType: "audio/wav" };
+  const started = Date.now();
+  const step = await ladder(request, "tts", async () => {
+    const result = await sarvam("/text-to-speech", {
+      text,
+      language_code: language,
+      model: "bulbul:v3",
+      output_audio_codec: "wav",
+      pace,
+      ...(speaker ? { speaker } : {}),
+    }, { timeoutMs: 12_000 });
+    return requireProviderText(result?.audios?.[0], "empty_audio", "Spoken playback is unavailable. Try again.");
+  }, azure.speech ? () => azureSpeak(text, language, payload.voice === "male" ? "male" : "female", pace) : null);
+  return { audio: step.value, mimeType: "audio/wav", provider: step.provider, ms: Date.now() - started };
 }
 
 async function elevenLabsRequest(url, body, accept, { cancellation, timeoutMs = 25_000 } = {}) {
@@ -356,6 +574,8 @@ const liveRoutes = new Map([
   ["/api/transcribe", transcribe],
   ["/api/translate", translate],
   ["/api/speak", speak],
+  ["/api/prescription", prescription],
+  ["/api/summary", summary],
 ]);
 
 async function serveStatic(request, response, route) {
@@ -387,6 +607,45 @@ async function serveStatic(request, response, route) {
   response.end(request.method === "HEAD" ? undefined : contents);
 }
 
+// ---- Status ------------------------------------------------------------------
+// A tiny live call to each provider, cached for a minute so a status page left
+// open costs almost nothing. Used by /status.html and the start screen.
+const startedAt = Date.now();
+const version = process.env.RENDER_GIT_COMMIT?.slice(0, 7) || process.env.APP_VERSION || "local";
+let statusCache = null;
+async function timed(fn) {
+  const t = Date.now();
+  try { await fn(); return { ok: true, ms: Date.now() - t }; } catch (error) { return { ok: false, ms: Date.now() - t, error: error?.code || "unavailable" }; }
+}
+async function liveStatus() {
+  if (statusCache && Date.now() - statusCache.at < 60_000) return statusCache.value;
+  const [sarvamCheck, azureTranslateCheck, azureSpeechCheck] = await Promise.all([
+    apiKey ? timed(() => sarvamOnce("/translate", { input: "ok", source_language_code: "en-IN", target_language_code: "hi-IN", model: "sarvam-translate:v1", mode: "formal" }, 6_000)) : { ok: false, error: "key_not_set" },
+    azure.translate ? timed(() => azureTranslate("ok", "en-IN", "hi-IN")) : { ok: false, error: "not_configured" },
+    azure.speech ? timed(() => azureVoiceList()) : { ok: false, error: "not_configured" },
+  ]);
+  const now = Date.now();
+  const value = {
+    version, uptimeSeconds: Math.round((now - startedAt) / 1000),
+    sarvam: sarvamCheck,
+    azure: { translate: azureTranslateCheck, speech: azureSpeechCheck },
+    breakers: Object.fromEntries(Object.entries(breaker).map(([k, v]) => [k, v.until > now ? `backup for ${Math.ceil((v.until - now) / 1000)} s` : "normal"])),
+    stats,
+    keepAwake: Boolean(keepAwakeUrl),
+    checkedAt: new Date(now).toISOString(),
+  };
+  statusCache = { at: now, value };
+  return value;
+}
+
+// Render's free plan sleeps after 15 minutes without visitors. During the
+// hackathon the server visits its own public address every 10 minutes so it
+// stays awake. Off locally; turn off on Render with KEEP_AWAKE=off.
+const keepAwakeUrl = process.env.KEEP_AWAKE !== "off" ? process.env.RENDER_EXTERNAL_URL?.trim() : "";
+if (keepAwakeUrl) {
+  setInterval(() => { fetch(`${keepAwakeUrl}/healthz`, { signal: AbortSignal.timeout(10_000) }).catch(() => {}); }, 10 * 60_000).unref();
+}
+
 const server = createServer({ requestTimeout: 35_000 }, async (request, response) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "same-origin");
@@ -397,9 +656,12 @@ const server = createServer({ requestTimeout: 35_000 }, async (request, response
     if (request.method === "GET" && ["/health", "/healthz", "/api/health"].includes(route)) {
       return sendJson(response, 200, { ok: true });
     }
+    if (request.method === "GET" && route === "/api/status") {
+      return sendJson(response, 200, await liveStatus());
+    }
     if (request.method === "GET" && route === "/api/config") {
       return sendJson(response, 200, {
-        live: Boolean(apiKey), speechProvider, transcriptionProvider,
+        live: Boolean(apiKey), speechProvider, transcriptionProvider, backup: { azureSpeech: azure.speech, azureTranslate: azure.translate },
         languages: speechLanguages, textLanguages, maxRecordingSeconds,
       });
     }

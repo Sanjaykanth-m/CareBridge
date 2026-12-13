@@ -26,6 +26,7 @@
         <span class="brand-name">CareBridge<em>.ai</em></span>
       </a>
       <div class="agent-top-actions">
+        <a class="visits-link" href="visit.html">Visits</a>
         <div class="voice-switch" id="voice-switch" role="group" aria-label="Saathi’s voice" data-voice="female">
           <svg class="voice-switch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a4.5 4.5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <button type="button" data-voice="female" aria-pressed="true">Female</button>
@@ -37,6 +38,13 @@
     </div>
   </header>
 
+  <div class="show-text" id="show-text" role="dialog" aria-modal="true" aria-labelledby="show-text-lang" hidden>
+    <div class="show-text-card">
+      <p class="show-text-lang" id="show-text-lang"></p>
+      <p class="show-text-body" id="show-text-body"></p>
+      <button type="button" class="button" id="show-text-done">✓ Done reading</button>
+    </div>
+  </div>
   <main class="agent-main">
     <section class="agent-start" id="agent-start">
       <div class="india-bg" aria-hidden="true"><i class="glow saffron"></i><i class="glow green"></i><i class="glow teal"></i></div>
@@ -112,18 +120,58 @@
 
       <section class="story-features" aria-labelledby="features-title">
         <p class="eyebrow">Everything Saathi does</p>
-        <h2 id="features-title">Small details that make<br><span class="hl">a real conversation work.</span></h2>
-        <div class="bento">
-          <article class="f big"><span>🎙</span><h3>Hands-free turn-taking</h3><p>Saathi knows whose turn it is and opens the right microphone by itself. Nobody has to press a button to talk.</p></article>
-          <article class="f"><span>🗣</span><h3>11 Indian languages</h3><p>Voice in and voice out, with a female or male voice.</p></article>
-          <article class="f"><span>⏳</span><h3>Waits like an interpreter</h3><p>Pause to think, then keep talking. Your words stay one sentence.</p></article>
-          <article class="f"><span>✍️</span><h3>Consent in their language</h3><p>The patient hears what Saathi is and agrees by voice or tap.</p></article>
-          <article class="f"><span>🩺</span><h3>Doctor reviews medical lines</h3><p>Tap any highlighted word to fix it before it is spoken.</p></article>
-          <article class="f"><span>🔁</span><h3>Translation double-check</h3><p>Medicines and numbers are translated back and compared.</p></article>
-          <article class="f"><span>⚠️</span><h3>Patient alerts</h3><p>Allergy, pregnancy, chest pain, bleeding and more are flagged for the doctor.</p></article>
-          <article class="f"><span>🔊</span><h3>Again, Pause, Stop</h3><p>Repeat a line, pause without losing words, or stop a wrong translation.</p></article>
-          <article class="f"><span>⌨️</span><h3>Type when it’s noisy</h3><p>The doctor can type a sentence instead of speaking it.</p></article>
-          <article class="f big"><span>📋</span><h3>Summary and transcript</h3><p>A clear summary of the visit, the safety notes and the full two-language transcript, ready to download.</p></article>
+        <h2 id="features-title">Get the highlights.</h2>
+        <div class="hl-wrap">
+          <div class="hl-list" id="hl-list">
+            <div class="hl-item open" data-hl="0">
+              <button type="button" class="hl-head" aria-expanded="true" aria-controls="hl-0"><span class="hl-ic">🎙</span><span class="hl-t">Conversation</span><i class="hl-chev" aria-hidden="true"></i></button>
+              <div class="hl-body" id="hl-0"><ul>
+                <li><b>Hands-free turn-taking.</b> Saathi opens the right microphone by itself.</li>
+                <li><b>11 Indian languages.</b> Voice in and voice out, female or male voice.</li>
+                <li><b>Picks the language by ear.</b> The patient just says hello.</li>
+                <li><b>Waits like an interpreter.</b> Pauses don’t cut a sentence.</li>
+                <li><b>Real speech.</b> Tanglish, switching languages, one-word answers.</li>
+              </ul></div>
+            </div>
+            <div class="hl-item" data-hl="1">
+              <button type="button" class="hl-head" aria-expanded="false" aria-controls="hl-1"><span class="hl-ic">🩺</span><span class="hl-t">Clinical safety</span><i class="hl-chev" aria-hidden="true"></i></button>
+              <div class="hl-body" id="hl-1"><ul>
+                <li><b>Medicine &amp; number lock.</b> Doses kept exact: 50% → 99% in our test.</li>
+                <li><b>Translated back and checked.</b> Every medicine line, before it is spoken.</li>
+                <li><b>Doctor has the last word.</b> Medicine lines wait for a ✓.</li>
+                <li><b>Medicine checks.</b> Allergy, daily maximum and pregnancy, ~150 Indian brands.</li>
+                <li><b>Red-flag alerts.</b> Chest pain, bleeding, pregnancy and more.</li>
+              </ul></div>
+            </div>
+            <div class="hl-item" data-hl="2">
+              <button type="button" class="hl-head" aria-expanded="false" aria-controls="hl-2"><span class="hl-ic">📋</span><span class="hl-t">After the visit</span><i class="hl-chev" aria-hidden="true"></i></button>
+              <div class="hl-body" id="hl-2"><ul>
+                <li><b>Saathi Notes.</b> Prescription by voice or shorthand: 1-0-1, BD, TDS.</li>
+                <li><b>Visit summary.</b> A doctor view and a patient view.</li>
+                <li><b>Picture schedule.</b> ☀️ 🌙 medicine times, read aloud in their language.</li>
+                <li><b>Share it.</b> WhatsApp or email link, with an optional PIN.</li>
+              </ul></div>
+            </div>
+          </div>
+          <div class="hl-stage" aria-hidden="true">
+            <div class="hl-scene on" data-scene="0">
+              <div class="sc-bubble a">How long have you had the fever?</div>
+              <div class="sc-bubble b" lang="ta">மூன்று நாட்களாக, டாக்டர்.</div>
+              <div class="sc-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="sc-tag">English ⇄ தமிழ் · hands-free</div>
+            </div>
+            <div class="hl-scene" data-scene="1">
+              <div class="sc-card"><small>Doctor said</small><p>Take <mark>Dolo 650</mark> <mark>twice a day</mark> for <mark>5 days</mark>.</p>
+                <small>Checked back</small><p class="ok">✓ Medicine, dose and days match</p></div>
+              <div class="sc-alert">⚠ Patient said: allergic to penicillin</div>
+            </div>
+            <div class="hl-scene" data-scene="2">
+              <div class="sc-card"><small>Dolo 650</small>
+                <div class="sc-sched"><span>☀️<em>Morning</em></span><span class="off">🌤<em>Afternoon</em></span><span>🌙<em>Night</em></span></div>
+                <p>After food · 5 days</p></div>
+              <div class="sc-share"><span>🟢 WhatsApp</span><span>✉️ Email</span><span>🔒 PIN</span></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -222,6 +270,7 @@
       <article class="pending" id="pending" hidden>
         <p class="pending-label" id="pending-label"></p>
         <p class="pending-check" id="pending-check"></p>
+        <div class="pending-safety" id="pending-safety" hidden></div>
         <p class="pending-text" id="pending-text"></p>
         <div class="fix-pop" id="fix-pop" hidden>
           <input id="fix-input" type="text" autocomplete="off" aria-label="Correct this word">

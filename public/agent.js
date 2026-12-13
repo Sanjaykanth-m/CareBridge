@@ -8,11 +8,17 @@
 // person's microphone opens automatically (taps are optional). Nothing is
 // stored on the server; the consent record lives in the downloadable transcript.
 
+import { initResilience, keepAwake } from './resilience.js';
 import { LiveListener } from './live-listener.js';
 import { LiveTranscriber } from './live-stream.js';
-import { enableSound, playSpeechAudio } from './spoken-audio.js';
+import { enableSound, playSpeechAudio, outputLevel } from './spoken-audio.js';
 import { initLanding, launch, enterLive } from './landing-motion.js';
 import * as motion from './live-motion.js';
+import { preflight, micLost } from './preflight.js';
+import { initNotes, notesEntry, notesMarkedWrong, showNotesPill, getNotes, notesSnapshot, restoreNotes } from './notes.js';
+import { saveVisit, newVisitId } from './visit-store.js';
+import { checkPrescription, medicineWords, swappedRoles } from './clinical.js';
+import { initHood, hood, hoodLocked, outageHeader, backupPill } from './hood.js';
 
 const AGENT_NAME = 'Saathi';
 
@@ -122,6 +128,7 @@ const state = {
   pausing: false,
   gen: 0, // bumped by "Wrong": anything started before it is dropped
   pieces: [], // earlier pieces of a long turn, still being spoken
+  heardLangs: [], // detected language of each piece of the current turn
   log: [],
   speaking: false,
 };
@@ -138,17 +145,65 @@ class ApiError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
 
+// ---- Network drops ---------------------------------------------------------
+// A dropped connection never loses a turn: the request waits, shows
+// "Reconnecting…", and is sent again by itself when the network is back.
+function netBanner(show) {
+  let banner = document.getElementById('net-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'net-banner';
+    banner.className = 'net-banner';
+    banner.setAttribute('role', 'status');
+    banner.textContent = '📶 Connection lost. Reconnecting… nothing said is lost.';
+    document.body.append(banner);
+  }
+  banner.hidden = !show;
+}
+function backOnline(ms) {
+  return new Promise((resolve) => {
+    const done = () => { removeEventListener('online', done); clearTimeout(timer); resolve(); };
+    const timer = setTimeout(done, ms);
+    addEventListener('online', done);
+  });
+}
+let netDownSince = 0;
+async function sendWithReconnect(path, init) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(path, init);
+      if (netDownSince) {
+        hood('fallback', `Network back after ${Math.round((Date.now() - netDownSince) / 1000)} s → request re-sent`, { tone: 'ok' });
+        netDownSince = 0;
+        netBanner(false);
+      }
+      return response;
+    } catch (error) {
+      // Offline or the connection dropped: wait, then try again (up to ~45 s).
+      if (attempt >= 12) { netBanner(false); netDownSince = 0; throw new ApiError('The connection is down. Check the Wi-Fi, then try again.', 'offline'); }
+      if (!netDownSince) { netDownSince = Date.now(); hood('fallback', 'Connection lost → waiting to re-send', { tone: 'warn' }); }
+      netBanner(true);
+      await backOnline(navigator.onLine ? Math.min(6000, 800 * (attempt + 1)) : 8000);
+      void error;
+    }
+  }
+}
+addEventListener('offline', () => netBanner(true));
+addEventListener('online', () => { if (!netDownSince) netBanner(false); });
+
 async function api(path, body, isForm = false) {
   // A busy server (429) is retried quietly a few times before showing an error.
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(path, {
+    const outage = outageHeader();
+    const response = await sendWithReconnect(path, {
       method: 'POST',
-      headers: isForm ? {} : { 'Content-Type': 'application/json' },
+      headers: { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(outage ? { 'X-Simulate-Outage': outage } : {}) },
       body: isForm ? body : JSON.stringify(body),
     });
     let value = {};
     try { value = await response.json(); } catch { /* handled below */ }
     if (response.status === 429 && attempt < 3) {
+      hood('fallback', `Service busy, retrying quietly (${attempt + 1}/3)`);
       await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1) + Math.random() * 300));
       continue;
     }
@@ -164,16 +219,32 @@ function base64ToBytes(base64) {
   return bytes.buffer;
 }
 
-function translate(text, source, target) {
+// What the server did for each translation (locked terms, fallback, time),
+// for the safety check and the "Under the hood" panel.
+const translationMeta = new Map();
+function translate(text, source, target, { quiet = false } = {}) {
   if (source === target) return Promise.resolve(text);
-  return api('/api/translate', { text, source, target }).then((value) => value.text);
+  const started = performance.now();
+  return api('/api/translate', { text, source, target }).then((value) => {
+    translationMeta.set(value.text, { locked: value.locked || 0, terms: value.terms || [], lockFailed: Boolean(value.lockFailed), ms: value.ms, model: value.model || '' });
+    if (!quiet) {
+      const short = (code) => LANGS[code]?.name || code;
+      if (value.locked) hoodLocked(value.locked);
+      hood('translate', `${short(source)} → ${short(target)}${value.locked ? ` · 🔒 locked ${value.terms.map((t) => `“${t}”`).join(' ')}` : ''}`, { ms: Math.round(performance.now() - started) });
+      if (value.model === 'azure-translator') { hood('fallback', 'Sarvam translation unavailable → Microsoft Azure Translator (backup)', { tone: 'warn' }); backupPill('Backup translation (Azure)'); }
+      else if (value.model && value.model !== 'sarvam-translate:v1') { hood('fallback', `Main translation model unavailable → Sarvam ${value.model.replace(':v1', '')} (backup model)`, { tone: 'warn' }); backupPill('Backup translation (Sarvam Mayura)'); }
+      if (value.lockFailed) hood('fallback', 'Medicine lock did not survive twice → plain translation, doctor review forced', { tone: 'warn' });
+    }
+    if (translationMeta.size > 200) translationMeta.delete(translationMeta.keys().next().value);
+    return value.text;
+  });
 }
 
 function line(key, language) {
   if (language === 'en-IN') return Promise.resolve(LINES[key]);
   const cacheKey = `${language}|${key}`;
   if (!lineCache.has(cacheKey)) {
-    const promise = translate(LINES[key], 'en-IN', language);
+    const promise = translate(LINES[key], 'en-IN', language, { quiet: true });
     promise.catch(() => lineCache.delete(cacheKey));
     lineCache.set(cacheKey, promise);
   }
@@ -184,7 +255,10 @@ function synthesize(text, language) {
   const cacheKey = `${state.voice}|${language}|${text}`;
   if (!audioCache.has(cacheKey)) {
     const promise = api('/api/speak', { text, language, voice: state.voice, pace: 1 })
-      .then((value) => base64ToBytes(value.audio));
+      .then((value) => {
+        if (value.provider === 'azure') { hood('fallback', `Sarvam voice unavailable → Microsoft Azure neural voice (${LANGS[language]?.name})`, { tone: 'warn' }); backupPill('Backup voice (Azure)'); }
+        return base64ToBytes(value.audio);
+      });
     promise.catch(() => audioCache.delete(cacheKey));
     audioCache.set(cacheKey, promise);
   }
@@ -217,7 +291,9 @@ const MEDICINES = ['paracetamol', 'dolo', 'crocin', 'calpol', 'ibuprofen', 'bruf
   'atenolol', 'atorvastatin', 'rosuvastatin', 'clopidogrel', 'pantoprazole', 'pantop', 'omeprazole', 'rabeprazole',
   'ranitidine', 'ondansetron', 'domperidone', 'cetirizine', 'levocetirizine', 'montelukast', 'salbutamol', 'asthalin',
   'prednisolone', 'dexamethasone', 'thyroxine', 'thyronorm', 'eltroxin', 'warfarin', 'heparin', 'antibiotic', 'steroid',
-  'penicillin', 'ors', 'iron', 'folic acid', 'calcium', 'vitamin', 'inhaler', 'ointment', 'antacid', 'painkiller'];
+  'penicillin', 'ors', 'iron', 'folic acid', 'calcium', 'vitamin', 'inhaler', 'ointment', 'antacid', 'painkiller',
+  // + every brand and generic in our medicine data pack (public/data/medicines.js)
+  ...medicineWords()].filter((m, i, all) => all.indexOf(m) === i);
 const DIGIT = '[0-9०-९০-৯੦-੯૦-૯୦-୯௦-௯౦-౯೦-೯൦-൯]';
 const NUMBER_WORDS = 'zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|hundred|thousand|half|once|twice|thrice|double';
 const UNITS = 'mg|mcg|ml|milligrams?|micrograms?|grams?|units?|tablets?|tabs?|capsules?|drops?|doses?|injections?|syrup|spoons?|teaspoons?|puffs?|sachets?';
@@ -328,6 +404,8 @@ function compareFacts(source, back) {
   const backWords = back.toLowerCase().match(/[a-z]+/g) || [];
   const near = (m) => b.medicines.includes(m) || backWords.some((w) => w.length >= 3 && editDistance(w, m) <= (m.length >= 6 ? 2 : 1) && !MEDICINES.some((other) => other !== m && other === w));
   for (const m of a.medicines) if (!near(m)) missing.push(m);
+  // Same number, different job: flag it ("5 days" came back as "5 times").
+  missing.push(...swappedRoles(doseParts(source), back));
   const summary = [...a.medicines.map((m) => m[0].toUpperCase() + m.slice(1)), ...a.numbers].join(' · ');
   const facts = a.numbers.length + a.medicines.length;
   return { ok: missing.length === 0, missing, summary: facts ? summary : null, facts };
@@ -429,6 +507,33 @@ function highlighted(text) {
   return fragment;
 }
 
+// Everything said in the visit, in English, for the safety checks.
+function visitEnglish() {
+  const lines = state.log.filter((e) => e.side && !e.markedWrong).map((e) => {
+    const english = e.language === 'en-IN' ? e.text : e.targetLanguage === 'en-IN' ? e.translation : '';
+    return english ? `${e.side === 'a' ? 'Doctor' : 'Patient'}: ${english}` : '';
+  });
+  return [...lines, getNotes().text].filter(Boolean).join('\n');
+}
+
+// Medicines named in a doctor's line, checked against allergies or pregnancy
+// already mentioned in this visit.
+const MED_IN_LINE = new RegExp(`\\b(${MEDICINES.filter((m) => m.length >= 4).join('|')})\\b(?:\\s+(?:[a-z]{1,2}\\s+)?(\\d+(?:\\.\\d+)?))?`, 'gi');
+function lineSafety(text) {
+  const rows = [...String(text).matchAll(MED_IN_LINE)].map((m) => ({ name: m[2] ? `${m[1]} ${m[2]}` : m[1], dose: '', slots: [] }));
+  if (!rows.length) return [];
+  return checkPrescription(rows, visitEnglish()).filter((w) => w.kind === 'allergy' || w.kind === 'pregnancy');
+}
+
+function showLineSafety(text) {
+  const box = $('pending-safety');
+  if (!box) return;
+  const warnings = lineSafety(text);
+  for (const w of warnings) hood('safety', w.text, { tone: w.level });
+  box.hidden = !warnings.length;
+  box.replaceChildren(...warnings.map((w) => Object.assign(document.createElement('p'), { className: `rx-warn ${w.level}`, textContent: `${w.level === 'high' ? '⛔' : '⚠️'} ${w.text}` })));
+}
+
 // ---- Dose check card ---------------------------------------------------------
 
 function showCheckCard(pending, check, suspects, status = 'done') {
@@ -473,14 +578,16 @@ function showCheckCard(pending, check, suspects, status = 'done') {
   fragment.append(text.slice(last));
   $('pending').hidden = false;
   $('pending').classList.add('risky');
-  $('pending').classList.toggle('checked', status === 'done' && check.ok && !suspects.length);
+  $('pending').classList.toggle('checked', status === 'done' && check.ok && !check.backup && !suspects.length);
   $('pending-label').textContent = suspects.length
     ? `🩺 Is this the right medicine: “${suspects.map((s) => text.slice(s.start, s.end)).join('”, “')}”?`
     : `🩺 Doctor, please review before ${AGENT_NAME} says this`;
   setCheckStatus(check, status);
+  showLineSafety(text);
   $('pending-text').replaceChildren(fragment);
   $('pending-text').lang = pending.language.split('-')[0];
   $('pending-text').hidden = false;
+  $('pending-text').dataset.length = $('pending-text').textContent.length > 220 ? 'long' : $('pending-text').textContent.length > 120 ? 'mid' : '';
   $('pending-edit').hidden = true;
   $('pending-edit-button').hidden = true;
   $('pending-hear').hidden = true;
@@ -609,7 +716,7 @@ function renderTalk() {
     bar.classList.toggle('outgoing', outgoing);
     bar.querySelector('.wave').hidden = !(turnHere || outgoing);
     const status = bar.querySelector('.dict-status');
-    status.textContent = pausedHere ? 'Paused · tap ▶ to continue' : busy && !outgoing ? 'Translating…' : '';
+    status.textContent = pausedHere ? (dictation ? '📝 Dictating prescription…' : 'Paused · tap ▶ to continue') : busy && !outgoing ? 'Translating…' : '';
     status.hidden = turnHere || outgoing;
     box.classList.toggle('your-turn', !armedHere && state.turn === side);
     box.querySelector('.talk-button').disabled = state.phase !== 'live' || state.mode === 'auto';
@@ -632,8 +739,9 @@ function personName(side) {
   return state.consent?.byCaregiver ? 'Patient (family)' : 'Patient';
 }
 
-function addLog(entry) {
+function addLog(entry, { restoring = false } = {}) {
   state.log.push(entry);
+  if (!restoring) { notesEntry(entry); saveLive(); }
   const item = document.createElement('li');
   item.className = entry.side ? `side-${entry.side}` : 'system';
   if (entry.side) {
@@ -755,15 +863,88 @@ function openTurn(side, retry = false) {
 
 // ---- Speaking -------------------------------------------------------------
 
+// Voice fallback ladder: Sarvam Bulbul -> the browser's own voice for that
+// language -> a big text card the doctor shows to the patient.
+function browserVoiceFor(language) {
+  const voices = globalThis.speechSynthesis?.getVoices?.() || [];
+  const root = language.split('-')[0];
+  return voices.find((v) => v.lang?.toLowerCase() === language.toLowerCase()) || voices.find((v) => v.lang?.toLowerCase().startsWith(root));
+}
+
+function speakWithBrowser(text, language, voice) {
+  return new Promise((resolve) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.rate = 0.95;
+    utterance.onend = utterance.onerror = () => resolve();
+    speechSynthesis.cancel();
+    speechSynthesis.speak(utterance);
+    setTimeout(resolve, Math.min(30_000, 2_000 + text.length * 120));
+  });
+}
+
+function showTextCard(text, language) {
+  return new Promise((resolve) => {
+    const card = $('show-text');
+    $('show-text-body').textContent = text;
+    $('show-text-body').lang = language.split('-')[0];
+    $('show-text-lang').textContent = `${LANGS[language]?.native || ''} · please show this to the ${language === state.b?.language ? 'patient' : 'doctor'}`;
+    card.hidden = false;
+    const done = () => { card.hidden = true; $('show-text-done').removeEventListener('click', done); resolve(); };
+    $('show-text-done').addEventListener('click', done);
+  });
+}
+
+async function fallbackVoice(text, language, error) {
+  const voice = browserVoiceFor(language);
+  listener?.mute(true);
+  state.speaking = true;
+  renderTalk();
+  try {
+    if (voice) {
+      hood('fallback', `Voice services unavailable → browser voice (${voice.name})`, { tone: 'warn' });
+      backupPill('Backup voice (this browser)');
+      setOrb('speaking', `${AGENT_NAME} is speaking (backup voice)`);
+      await speakWithBrowser(text, language, voice);
+    } else if (state.sayingTranslation) {
+      hood('fallback', `Voice services unavailable, no ${LANGS[language]?.name} voice in this browser → text card shown`, { tone: 'warn' });
+      setOrb('thinking', 'Voice unavailable: showing the text');
+      await showTextCard(text, language);
+    } else {
+      $('agent-caption').textContent = text;
+    }
+  } finally {
+    state.speaking = false;
+    if (state.phase !== 'ended') listener?.mute(!state.armed);
+    idleOrb();
+    renderTalk();
+  }
+  void error;
+}
+
 async function playText(text, language, stillWanted = () => true) {
   const gen = state.gen;
-  const bytes = await synthesize(text, language);
+  const voiceStarted = performance.now();
+  let bytes;
+  try {
+    bytes = await synthesize(text, language);
+  } catch (error) {
+    if (!stillWanted() || gen !== state.gen || state.phase === 'ended') return;
+    if (!/unavailable|reached|could not complete|took too long/i.test(error.message)) throw error;
+    return fallbackVoice(text, language, error);
+  }
+  if (state.sayingTranslation) {
+    const ms = Math.round(performance.now() - voiceStarted);
+    hood('tts', `Voice (${LANGS[language]?.name})${ms < 40 ? ' · ready in advance' : ''}`, { ms });
+  }
   // Things moved on while the audio was being made (e.g. "Wrong" was tapped):
   // never play it late.
   if (!stillWanted() || gen !== state.gen || state.phase === 'ended') return;
   stopSpeaking(); // never two voices at once
   state.speaking = true;
   listener?.mute(true);
+  listener?.takeMutedLevel?.(); // start a fresh measure for this playback
   setOrb('speaking', `${AGENT_NAME} is speaking`);
   renderTalk();
   const controller = new AbortController();
@@ -774,6 +955,7 @@ async function playText(text, language, stillWanted = () => true) {
     if (error?.name !== 'AbortError') throw error;
   } finally {
     if (speakingNow === controller) speakingNow = null;
+    checkFeedback();
     // Let the room echo die down before listening again.
     await new Promise((resolve) => setTimeout(resolve, 250));
     // A newer voice (e.g. "Again" tapped twice) is already playing: leave it be.
@@ -781,6 +963,20 @@ async function playText(text, language, stillWanted = () => true) {
     state.speaking = false;
     if (state.phase !== 'ended') listener?.mute(!state.armed);
     idleOrb();
+  }
+}
+
+// The speaker's sound is reaching the microphone strongly: Saathi could hear
+// itself. Warn once, with the fix, after it happens twice.
+function checkFeedback() {
+  const level = listener?.takeMutedLevel?.();
+  if (level == null) return;
+  const loud = level > Math.max(0.025, (listener.noiseFloor || 0) * 5);
+  state.feedbackHits = loud ? (state.feedbackHits || 0) + 1 : Math.max(0, (state.feedbackHits || 0) - 1);
+  if (state.feedbackHits >= 2 && !state.feedbackWarned) {
+    state.feedbackWarned = true;
+    hood('fallback', `Speaker is feeding into the microphone (level ${level.toFixed(3)}): suggested lower volume or headphones`, { tone: 'warn' });
+    flash('🔊 The speaker is loud in the microphone. Lower the volume a little, or use headphones.');
   }
 }
 
@@ -821,6 +1017,7 @@ function arm(side, purpose, timeoutMs = 0) {
   const kept = purpose === 'turn' && state.held?.side === side ? state.held.pieces : null;
   state.held = null;
   state.pieces = kept || [];
+  if (!kept) state.heardLangs = [];
   state.grace = null;
   state.armed = { side, purpose };
   liveStream?.close();
@@ -865,6 +1062,7 @@ function disarm() {
 }
 
 function onSpeechStart() {
+  if (dictation) return;
   clearTimeout(armTimer);
   if (state.grace && state.armed === state.grace.armed) graceContinued();
   if (!state.speaking && state.armed?.purpose !== 'discard') setOrb('hearing', 'Hearing you…');
@@ -934,7 +1132,48 @@ function graceContinued() {
   renderTalk();
 }
 
+// Off-script speech: each piece is transcribed with language detection, so a
+// patient who answers in English (or another language than the one chosen)
+// is still understood. heardLangs collects what each piece was spoken in.
+function heardPiece(result) {
+  const text = result?.text?.trim() || '';
+  if (text) state.heardLangs.push({ language: result.language, p: result.languageProbability, words: text.split(/\s+/).length });
+  return text;
+}
+
+// The language a turn was really spoken in: the detected one when it is clear
+// and plausible, otherwise the language chosen for that person.
+function spokenLanguage(side) {
+  const expected = state[side].language;
+  const votes = {};
+  for (const { language, p, words } of state.heardLangs) {
+    const code = language === 'or-IN' ? 'od-IN' : language;
+    if (!LANGS[code]) continue;
+    const plausible = code === state.a.language || code === state.b.language || code === 'en-IN';
+    if (!plausible && (p ?? 0) < 0.9) continue;
+    if ((p ?? 1) < 0.6) continue;
+    votes[code] = (votes[code] || 0) + Math.max(1, words);
+  }
+  const [best] = Object.entries(votes).sort((x, y) => y[1] - x[1]);
+  // One or two words ("ok", "yes") say little about the language: keep the chosen one.
+  if (!best || best[1] < 3) return expected;
+  return best[0];
+}
+
+// A piece of speech could not be transcribed because the service is down
+// (not because it was silence): remembered so the turn falls back to typing.
+let sttDownAt = 0;
+function sttFailed(error) {
+  if (/unavailable|reached|could not complete|took too long/i.test(error?.message || '')) sttDownAt = Date.now();
+  return '';
+}
+
 function onUtterance(blob, seconds, more = false) {
+  if (dictation) {
+    // Prescription dictation: transcribe each piece as it arrives, never interpret it.
+    if (blob) dictation.parts.push(transcribe(blob, state.a.language).then((r) => r.text?.trim() || '').catch(() => ''));
+    return;
+  }
   const armed = state.armed;
   if (!armed || state.phase === 'ended') return;
   if (armed.purpose === 'discard') {
@@ -945,7 +1184,7 @@ function onUtterance(blob, seconds, more = false) {
     // Long speech: transcribe this piece now and keep listening for the rest.
     const gen = state.gen;
     const language = state[armed.side].language;
-    state.pieces.push(transcribe(blob, language).then((r) => (gen === state.gen ? r.text?.trim() || '' : '')).catch(() => ''));
+    state.pieces.push(transcribe(blob, 'auto', language).then((r) => (gen === state.gen ? heardPiece(r) : '')).catch(sttFailed));
     // If they stopped right at the cut, finish the turn with what we have.
     clearTimeout(armTimer);
     armTimer = setTimeout(() => {
@@ -956,7 +1195,7 @@ function onUtterance(blob, seconds, more = false) {
   if (armed.purpose === 'turn' && state.pausing) {
     if (blob) {
       const gen = state.gen;
-      state.pieces.push(transcribe(blob, state[armed.side].language).then((r) => (gen === state.gen ? r.text?.trim() || '' : '')).catch(() => ''));
+      state.pieces.push(transcribe(blob, 'auto', state[armed.side].language).then((r) => (gen === state.gen ? heardPiece(r) : '')).catch(sttFailed));
     }
     return;
   }
@@ -965,7 +1204,7 @@ function onUtterance(blob, seconds, more = false) {
     if (blob) {
       const gen = state.gen;
       const language = state[armed.side].language;
-      state.pieces.push(transcribe(blob, language).then((r) => (gen === state.gen ? r.text?.trim() || '' : '')).catch(() => ''));
+      state.pieces.push(transcribe(blob, 'auto', language).then((r) => (gen === state.gen ? heardPiece(r) : '')).catch(sttFailed));
     }
     startGrace(armed);
     return;
@@ -982,7 +1221,17 @@ function onUtterance(blob, seconds, more = false) {
   armed.pieces = state.pieces.splice(0);
   state.processing = state.processing
     .then(() => (armed.gen === state.gen ? handleUtterance(blob, seconds, armed) : null))
-    .catch((error) => { showError(error.message); endInflight(); })
+    .catch((error) => {
+      endInflight();
+      // Speech-to-text is down: never stall the visit, offer typing for this person.
+      if (armed.side && state.phase === 'live' && /unavailable|reached|could not complete/i.test(error.message)) {
+        hood('fallback', `Speech-to-text unavailable → typing offered to the ${personName(armed.side).toLowerCase()}`, { tone: 'warn' });
+        flash('Speech service is down. Please type instead.');
+        openComposer(armed.side);
+        return;
+      }
+      showError(error.message);
+    })
     .finally(() => idleOrb());
 }
 
@@ -1057,12 +1306,17 @@ function doneSide(side) {
   }
 }
 
-async function transcribe(blob, language = 'auto') {
+async function transcribe(blob, language = 'auto', hint = '') {
   const form = new FormData();
   form.set('file', blob, 'utterance.wav');
   form.set('language', language);
+  if (hint) form.set('hint', hint);
+  const started = performance.now();
   try {
-    return await api('/api/transcribe', form, true);
+    const value = await api('/api/transcribe', form, true);
+    if (value.provider === 'azure') { hood('fallback', 'Sarvam speech-to-text unavailable → Microsoft Azure Speech (backup)', { tone: 'warn' }); backupPill('Backup listening (Azure)'); }
+    hood('stt', `Heard${value.language ? ` (${LANGS[value.language]?.name || value.language})` : ''}: “${String(value.text || '').slice(0, 60)}”`, { ms: Math.round(performance.now() - started) });
+    return value;
   } catch (error) {
     if (error.code === 'no_speech') return { text: '' };
     throw error;
@@ -1104,6 +1358,7 @@ function answerOf(text) {
 
 function other(side) { return side === 'a' ? 'b' : 'a'; }
 
+
 async function handleUtterance(blob, seconds, armed) {
   if (armed.purpose === 'detect') return handleDetect(blob);
   if (armed.purpose === 'answer') return handleAnswerUtterance(blob, armed.side);
@@ -1140,12 +1395,20 @@ async function handleTurn(blob, side, stream = null, gen = state.gen, pieces = [
     // The live words are only a preview. The whole recording is transcribed in
     // one go, which is more accurate, and that is what gets translated.
     stream?.close();
-    const [earlier, last] = await Promise.all([Promise.all(pieces), blob ? transcribe(blob, info.language) : null]);
+    const [earlier, last] = await Promise.all([Promise.all(pieces), blob ? transcribe(blob, 'auto', info.language) : null]);
+    if (last) heardPiece(last);
     text = joinPieces([...earlier, last?.text?.trim() || '']) || null;
   } finally {
     state.processingSide = null;
   }
   if (gen !== state.gen) return; // "Wrong" was tapped meanwhile
+  if (!text && Date.now() - sttDownAt < 15_000 && state.phase === 'live') {
+    endInflight();
+    hood('fallback', `Speech-to-text unavailable → typing offered to the ${personName(side).toLowerCase()}`, { tone: 'warn' });
+    flash('The speech service is down. Please type instead.');
+    openComposer(side);
+    return;
+  }
   if (!text) {
     endInflight();
     // Probably noise: listen once more without talking, then wait for a tap.
@@ -1154,10 +1417,32 @@ async function handleTurn(blob, side, stream = null, gen = state.gen, pieces = [
     return;
   }
   state.turn = null;
+  const source = spokenLanguage(side);
+  state.heardLangs = [];
+  // The patient keeps speaking another Indian language than the one chosen:
+  // after two turns in it, switch to it so Saathi also answers in it.
+  const otherIndic = side === 'b' && source !== info.language && source !== 'en-IN' && source !== state.a.language;
+  if (side === 'b') state.offLang = otherIndic ? { code: source, count: state.offLang?.code === source ? state.offLang.count + 1 : 1 } : null;
+  if (state.offLang?.count >= 2) {
+    state.b.language = source;
+    const select = document.querySelector('.talk-language[data-side="b"]');
+    if (select) select.value = source;
+    prepareLanguage(source);
+    addLog({ text: `Saathi switched the patient's language to ${LANGS[source].name} (they kept speaking it).` });
+    hood('info', `Patient language switched to ${LANGS[source].name}`, { tone: 'warn' });
+    state.offLang = null;
+    renderTalk();
+  }
+  if (source !== info.language) {
+    hood('info', `${personName(side)} spoke ${LANGS[source].name} (chosen: ${LANGS[info.language].name}): translating from ${LANGS[source].name}`, { tone: 'warn' });
+    flash(source === state[other(side)].language
+      ? `${personName(side)} spoke ${LANGS[source].name}: no translation needed`
+      : `${personName(side)} spoke ${LANGS[source].name}: translating from it`);
+  }
   // A doctor's line with a dose or medicine is checked before it is spoken.
-  if (side === 'a' && (isPrescription(text) || suspectWords(text).length)) return verifyAndSend(side, text);
+  if (side === 'a' && (isPrescription(text) || suspectWords(text).length)) return verifyAndSend(side, text, { source });
   // Ordinary sentences go straight through; "↺ Wrong" undoes one.
-  setPending(side, text, false, null, false);
+  setPending(side, text, false, null, false, source);
   await deliver();
 }
 
@@ -1168,9 +1453,17 @@ async function handleTurn(blob, side, stream = null, gen = state.gen, pieces = [
 // (medicine, dose, frequency, duration) and can fix any highlighted word
 // before it is spoken. 2: in the background Saathi translates the line back
 // and checks that the numbers and medicine names survived the translation.
-async function verifyAndSend(side, text) {
-  setPending(side, text, false, null, false);
+// A backup translator (Sarvam Mayura or Azure) is less accurate than the main
+// model: the doctor always confirms those lines before they are spoken.
+function byBackupModel(translated) {
+  const model = translationMeta.get(translated)?.model;
+  return Boolean(model) && model !== 'sarvam-translate:v1';
+}
+
+async function verifyAndSend(side, text, { keep = false, source = null } = {}) {
+  if (!keep) setPending(side, text, false, null, false, source);
   const pending = state.pending;
+  pending.reviewed = true;
   const suspects = suspectWords(text);
   const fresh = $('pending').hidden;
   showCheckCard(pending, { ok: false, missing: [] }, suspects, 'checking');
@@ -1181,11 +1474,16 @@ async function verifyAndSend(side, text) {
     const translated = await pending.translation;
     const back = await translate(translated, pending.target, pending.language);
     check = compareFacts(text, back);
+    // The medicine & number lock could not be applied: never pass silently.
+    if (translationMeta.get(translated)?.lockFailed && check) check = { ...check, ok: false, missing: [...check.missing, 'the medicine/number lock'] };
+    if (byBackupModel(translated) && check) check = { ...check, backup: true };
   } catch {
     check = null;
   }
   if (state.pending !== pending || pending.gen !== state.gen) return;
-  pending.verified = check?.ok && check.facts ? (check.summary || true) : null;
+  hood('check', check ? (check.ok ? `Back-translation check passed${check.summary ? `: ${check.summary}` : ''}` : `Back-translation changed ${check.missing.join(', ')}: held for the doctor`) : 'Back-translation check unavailable: doctor review', { tone: check?.ok ? 'ok' : 'warn' });
+  if (check?.backup) hood('fallback', 'Backup translator used → held for the doctor to confirm', { tone: 'warn' });
+  pending.verified = check?.ok && check.facts && !check.backup ? (check.summary || true) : null;
   // Do not redraw the words while the doctor is fixing one.
   if ($('fix-pop').hidden) showCheckCard(pending, check || { ok: false, missing: [] }, suspects, check ? 'done' : 'failed');
   else setCheckStatus(check, check ? 'done' : 'failed');
@@ -1198,6 +1496,9 @@ function setCheckStatus(check, status) {
     line.textContent = '⏳ Checking the translation…';
   } else if (status === 'failed') {
     line.textContent = 'Could not double-check the translation. Please review carefully.';
+    line.classList.add('warn');
+  } else if (check.ok && check.backup) {
+    line.textContent = `⚠ Backup translator in use${check.summary ? `: ${check.summary} kept` : ''}. Please confirm before sending.`;
     line.classList.add('warn');
   } else if (check.ok) {
     line.textContent = `Translation matches${check.summary ? `: ${check.summary}` : ''}`;
@@ -1241,13 +1542,14 @@ async function handleAuto(blob, seconds) {
 
 // ---- Pending turn: confirm before translating ------------------------------
 
-function setPending(side, text, typed = false, risks = null, show = true) {
-  const source = state[side].language;
+function setPending(side, text, typed = false, risks = null, show = true, spoken = null) {
+  const source = spoken || state[side].language;
   const target = state[other(side)].language;
   // Translate and voice straight away so the answer plays the moment the
   // speaker confirms.
   const translation = translate(text, source, target);
-  const audio = translation.then((translated) => synthesize(translated, target));
+  // Spoken in the listener's own language: nothing to translate or voice.
+  const audio = source === target ? Promise.resolve(null) : translation.then((translated) => synthesize(translated, target));
   translation.catch(() => {});
   audio.catch(() => {});
   state.pending = { side, text, language: source, target, translation, audio, typed, gen: state.gen };
@@ -1261,6 +1563,7 @@ function setPending(side, text, typed = false, risks = null, show = true) {
   $('pending-text').replaceChildren(risks?.length ? highlighted(text) : text);
   $('pending-text').lang = source.split('-')[0];
   $('pending-text').hidden = false;
+  $('pending-text').dataset.length = $('pending-text').textContent.length > 220 ? 'long' : $('pending-text').textContent.length > 120 ? 'mid' : '';
   $('pending-edit').hidden = true;
   $('pending-edit-button').hidden = false;
   $('pending-hint').textContent = hint(side, risks?.length ? 'riskHint' : 'sendHint');
@@ -1310,6 +1613,10 @@ async function deliver() {
   try {
     const translated = await pending.translation;
     if (pending.gen !== state.gen || state.pending !== pending) return;
+    if (pending.side === 'a' && !pending.reviewed && byBackupModel(translated)) {
+      idleOrb();
+      return verifyAndSend(pending.side, pending.text, { keep: true });
+    }
     clearPending();
     const english = pending.target === 'en-IN' ? translated : pending.language === 'en-IN' ? pending.text : '';
     const flags = pending.side === 'b' ? redFlags(english) : [];
@@ -1319,7 +1626,8 @@ async function deliver() {
     if (state.inflight?.side === pending.side) state.inflight.entry = state.log[state.log.length - 1];
     renderTalk();
     motion.handover(pending.side, other(pending.side));
-    await speakTranslation(translated, pending.target, other(pending.side));
+    if (pending.language === pending.target) flash(`${personName(other(pending.side))} understood directly: same language`);
+    else await speakTranslation(translated, pending.target, other(pending.side));
   } catch (error) {
     // Keep the card so Send can be tapped again once the network is back.
     showError(error.message);
@@ -1349,6 +1657,7 @@ async function rejectPending() {
 // speaker say it again.
 async function markWrong(entry, item) {
   if (state.phase !== 'live') return;
+  notesMarkedWrong(entry);
   // Cancel everything in flight (a translation still playing, the other
   // side's words being transcribed) so nothing else gets through.
   state.gen += 1;
@@ -1432,6 +1741,7 @@ async function sendTyped() {
 // For a phone call, writing notes, or talking to someone else in the room.
 function setPaused(paused, reopen = true) {
   if (state.phase !== 'live') return;
+  if (!paused && dictation) return; // ▶ waits until the prescription dictation is done
   state.paused = paused;
   if (paused) {
     clearTimeout(armTimer);
@@ -1494,10 +1804,81 @@ function setMode(auto) {
   renderTalk();
 }
 
+// ---- Prescription dictation (Notes panel) -----------------------------------
+// Interpreting pauses while the doctor dictates; the patient hears nothing.
+let dictation = null;
+
+async function startDictation() {
+  if (state.phase !== 'live' || !listener || dictation) return false;
+  for (let i = 0; i < 60 && state.speaking; i++) await new Promise((r) => setTimeout(r, 150));
+  const wasPaused = state.paused;
+  if (!wasPaused) setPaused(true, false);
+  dictation = { parts: [], wasPaused };
+  flash('');
+  setOrb('idle', 'Doctor is dictating · patient hears nothing');
+  listener.mute(false);
+  return true;
+}
+
+async function finishDictation(cancel = false) {
+  if (!dictation) return '';
+  if (!cancel && listener?.speaking) listener.flush();
+  const job = dictation;
+  dictation = null;
+  listener?.mute(true);
+  let text = cancel ? '' : (await Promise.all(job.parts)).filter(Boolean).join(' ');
+  if (!job.wasPaused) setPaused(false); else idleOrb();
+  if (text && state.a.language !== 'en-IN') text = await translate(text, state.a.language, 'en-IN').catch(() => text);
+  return text;
+}
+
+function toEnglish(text) {
+  if (!text || state.a?.language === 'en-IN' || !state.a) return Promise.resolve(text);
+  return translate(text, state.a.language, 'en-IN').catch(() => text);
+}
+
+// If the microphone is switched off mid-visit, show the fix-it help and reconnect.
+function watchMic() {
+  const track = listener?.stream?.getAudioTracks?.()[0];
+  if (!track) return;
+  track.addEventListener('ended', async () => {
+    if (!listener || state.phase === 'ended' || state.phase === 'idle') return;
+    const ok = await micLost();
+    if (!ok || !listener) { showError('The microphone is off. Allow it and tap Try again to continue.'); return; }
+    showError('');
+    const muted = listener.muted;
+    listener.stop();
+    try {
+      await listener.start();
+      listener.mute(muted);
+      watchMic();
+    } catch (error) {
+      showError(error.message || 'CareBridge could not open the microphone.');
+    }
+  }, { once: true });
+}
+
+let starting = false;
+let micLevel = 0;
+
 async function startAgent() {
+  if (starting) return;
+  starting = true;
+  try { await startAgentInner(); } finally { starting = false; }
+}
+
+async function startAgentInner() {
   showError('');
   $('agent-readiness').textContent = '';
   const unlocked = enableSound();
+  // Made inside the tap, so browsers let the microphone audio run.
+  let context = null;
+  try { context = new AudioContext(); } catch { /* listener makes its own */ }
+  if (!(await preflight())) {
+    context?.close().catch(() => {});
+    $('agent-readiness').textContent = 'Saathi needs the microphone. Tap Start Saathi when you are ready.';
+    return;
+  }
   listener = new LiveListener({
     silenceMs: 1800,
     pauseMs, // smart end of speech; tap the button to finish sooner
@@ -1505,7 +1886,8 @@ async function startAgent() {
     onSpeechStart,
     onFrame: (frame) => { if (liveStream && state.armed?.purpose === 'turn') liveStream.push(frame); },
     onLevel: (rms) => {
-      const level = Math.min(1, rms * 18).toFixed(3);
+      micLevel = Math.min(1, rms * 18);
+      const level = micLevel.toFixed(3);
       $('orb').style.setProperty('--level', level);
       $('orb-stage').style.setProperty('--level', level);
       document.querySelectorAll('.talk.listening').forEach((box) => box.style.setProperty('--level', level));
@@ -1513,12 +1895,13 @@ async function startAgent() {
     },
   });
   try {
-    await listener.start();
+    await listener.start(context);
   } catch (error) {
     $('agent-readiness').textContent = error.message || 'CareBridge could not open the microphone.';
     listener = null;
     return;
   }
+  watchMic();
   listener.mute(true);
   await unlocked;
   await launch();
@@ -1529,6 +1912,12 @@ async function startAgent() {
   $('end-agent').hidden = false;
 
   state.a = { language: doctorLanguage() };
+  if (resumeSnapshot) {
+    const saved = resumeSnapshot;
+    resumeSnapshot = null;
+    try { await resumeVisit(saved); } catch (error) { showError(error.message); }
+    return;
+  }
   try {
     await openSetup();
   } catch (error) {
@@ -1576,15 +1965,19 @@ async function openSetup() {
   const next = () => { const code = codes.shift(); if (code) line('notice', code).catch(() => {}).finally(next); };
   next(); next();
   // No spoken intro: the doctor knows the app, so the tiles are ready at once.
-  flash('Ask the patient to tap their language.');
   motion.tilesIn();
+  // Voice first: listen for the patient's language right away (tiles still work).
+  state.detectTries = 0;
+  if (!ackNeeded()) setTimeout(() => startDetect(true), 600);
+  else flash('Ask the patient to tap their language.');
 }
 
-function startDetect() {
+function startDetect(auto = false) {
   if (state.phase !== 'setup' || ackNeeded()) return;
+  if (!auto) state.detectTries = 0;
   stopSpeaking();
-  flash('Listening for the patient’s language… The patient can say anything, for example hello and their name.');
-  arm('b', 'detect', 10_000);
+  flash('Patient: say hello in your language, or tap it below.');
+  arm('b', 'detect', auto ? 20_000 : 10_000);
 }
 
 async function handleDetect(blob) {
@@ -1592,6 +1985,12 @@ async function handleDetect(blob) {
   const result = await transcribe(blob);
   const text = result.text?.trim();
   const language = text ? resolveLanguage(result.language, text) : null;
+  if ((!language || language === state.a.language) && (state.detectTries = (state.detectTries || 0) + 1) < 3) {
+    // Probably the doctor talking, or noise: keep listening for the patient.
+    flash(language ? 'That was the doctor’s language. Patient: say hello in your language, or tap it.' : 'Patient: say hello in your language, or tap it below.');
+    arm('b', 'detect', 20_000);
+    return;
+  }
   if (!language || language === state.a.language) {
     flash(language ? `That sounded like ${LANGS[language].name}, the doctor’s language. Please tap the patient’s language.` : 'I could not tell the language. Please tap the patient’s language.');
     return;
@@ -1690,7 +2089,7 @@ async function consentDeclined() {
 
 let sessionTimer = null;
 function startSessionPill() {
-  const started = Date.now();
+  const started = state.startedAt || Date.now();
   $('session-langs').textContent = `${LANGS[state.a.language].native} ⇄ ${LANGS[state.b.language].native}`;
   $('session-pill').hidden = false;
   clearInterval(sessionTimer);
@@ -1701,8 +2100,14 @@ function startSessionPill() {
   }, 1000);
 }
 
-async function startLive() {
+async function startLive({ resumed = null } = {}) {
   state.phase = 'live';
+  state.startedAt = resumed || Date.now();
+  clearInterval(state.saveTimer);
+  state.saveTimer = setInterval(saveLive, 5000);
+  saveLive();
+  keepAwake(true);
+  showNotesPill(true);
   startSessionPill();
   document.body.classList.add('in-session');
   window.__lenis?.destroy();
@@ -1718,6 +2123,11 @@ async function startLive() {
     if (!state.armed) disarm();
     return;
   }
+  if (resumed) {
+    flash('Visit resumed. Doctor, go ahead.');
+    openTurn('a');
+    return;
+  }
   await say('readyPatient', state.b.language);
   flash('Doctor, go ahead and speak.');
   openTurn('a');
@@ -1728,6 +2138,10 @@ function endConversation() {
   if (state.phase === 'ended') return;
   if (state.phase === 'live') addLog({ text: `Stopped at ${new Date().toLocaleTimeString()}. Interpreting ended and nothing more was sent.` });
   state.phase = 'ended';
+  clearInterval(state.saveTimer);
+  clearLive();
+  keepAwake(false);
+  showNotesPill(false);
   stopSpeaking();
   clearTimeout(armTimer);
   listener?.stop();
@@ -1739,6 +2153,114 @@ function endConversation() {
   $('agent-end').hidden = false;
   $('agent-final-log').replaceChildren(...[...$('agent-log').children].reverse().map((item) => item.cloneNode(true)));
   renderSummary();
+  // Save the visit on this device and open its page; the AI summary is written there.
+  const id = storeVisit();
+  if (id) location.assign(`visit.html#id=${id}`);
+}
+
+// ---- Crash-safe visit ------------------------------------------------------
+// The visit in progress is kept in this tab's session storage as it goes, so a
+// reload or a browser crash reopens it where it was (conversation and notes).
+const LIVE_KEY = 'carebridge-live-visit';
+let resumeSnapshot = null;
+function saveLive() {
+  if (state.phase !== 'live' || !state.b) return;
+  try {
+    sessionStorage.setItem(LIVE_KEY, JSON.stringify({
+      v: 1, savedAt: Date.now(), startedAt: state.startedAt, a: state.a.language, b: state.b.language,
+      voice: state.voice, consent: state.consent,
+      log: state.log.map((e) => ({ side: e.side, text: e.text, translation: e.translation, language: e.language, targetLanguage: e.targetLanguage, typed: e.typed, verified: e.verified, flags: e.flags, markedWrong: e.markedWrong, at: e.at })),
+      notes: notesSnapshot(),
+    }));
+  } catch { /* storage full or blocked: the visit simply is not resumable */ }
+}
+function clearLive() { try { sessionStorage.removeItem(LIVE_KEY); } catch { /* ignore */ } }
+function savedLive() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(LIVE_KEY) || 'null');
+    if (!saved || saved.v !== 1 || Date.now() - saved.savedAt > 2 * 3600_000 || !LANGS[saved.b]) return null;
+    return saved;
+  } catch { return null; }
+}
+function offerResume() {
+  const saved = savedLive();
+  if (!saved) return;
+  const card = document.createElement('div');
+  card.className = 'resume-card';
+  card.setAttribute('role', 'region');
+  card.setAttribute('aria-label', 'Visit in progress');
+  const lines = saved.log.filter((e) => e.side).length;
+  const minutes = Math.round((Date.now() - saved.savedAt) / 60000);
+  const ago = minutes < 1 ? 'just now' : `${minutes} min ago`;
+  card.innerHTML = `<p><b>A visit was in progress</b><span>${LANGS[saved.a].name} ⇄ ${LANGS[saved.b].name} · ${lines} line${lines === 1 ? '' : 's'} · ${ago}</span></p>
+    <div><button type="button" class="button" id="resume-visit">↻ Resume visit</button><button type="button" class="link-button" id="discard-visit">Start new</button></div>`;
+  $('start-saathi').closest('.hero-fade').before(card);
+  $('resume-visit').addEventListener('click', () => { resumeSnapshot = saved; card.remove(); startAgent(); });
+  $('discard-visit').addEventListener('click', () => { clearLive(); card.remove(); });
+}
+async function resumeVisit(saved) {
+  state.a = { language: saved.a };
+  state.b = { language: saved.b };
+  state.consent = saved.consent;
+  if (saved.voice) setVoice(saved.voice);
+  for (const entry of saved.log) addLog(entry, { restoring: true });
+  restoreNotes(saved.notes);
+  document.querySelectorAll('.talk-language').forEach((select) => { const side = select.dataset.side; if (state[side]) select.value = state[side].language; });
+  prepareLanguage(saved.b);
+  addLog({ text: `Visit resumed at ${new Date().toLocaleTimeString()} after the page was reloaded.` });
+  hood('fallback', 'Page reloaded mid-visit → visit restored (conversation and notes)', { tone: 'warn' });
+  await startLive({ resumed: saved.startedAt });
+}
+
+// A small status dot in the corner of the start screen: quiet when all is
+// well, a clear note only when something needs attention. Details: /status.html.
+async function showStatusLine() {
+  const dot = document.createElement('a');
+  dot.className = 'status-dot';
+  dot.href = 'status.html';
+  dot.textContent = 'Checking…';
+  document.body.append(dot);
+  try {
+    const t = performance.now();
+    const status = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
+    const rtt = performance.now() - t;
+    const azureOk = status.azure.translate.ok && status.azure.speech.ok;
+    const azureSet = status.azure.translate.error !== 'not_configured';
+    const problems = [
+      !status.sarvam.ok && (azureOk ? 'Sarvam down, backup in use' : 'Voice service down'),
+      status.sarvam.ok && azureSet && !azureOk && 'Backup unavailable',
+      (!navigator.onLine || rtt > 2500) && 'Slow network',
+    ].filter(Boolean);
+    dot.classList.add(problems.length ? (status.sarvam.ok || azureOk ? 'warn' : 'bad') : 'ok');
+    dot.textContent = problems.length ? problems.join(' · ') : 'All systems ready';
+    dot.title = `Sarvam ${status.sarvam.ok ? '✓' : '✕'} · Azure backup ${azureOk ? '✓' : azureSet ? '✕' : 'not set up'} · Network ${Math.round(rtt)} ms. Tap for details.`;
+  } catch {
+    dot.classList.add('warn');
+    dot.textContent = 'Status unknown';
+  }
+}
+
+function storeVisit() {
+  const spoken = state.log.filter((e) => e.side);
+  if (!spoken.length || !state.b) return null;
+  const written = getNotes();
+  const visit = {
+    id: newVisitId(),
+    createdAt: Date.now(),
+    doctorLanguage: state.a.language,
+    patientLanguage: state.b.language,
+    durationMs: state.startedAt ? Date.now() - state.startedAt : null,
+    log: state.log.map((e) => (e.side
+      ? { side: e.side, text: e.text, translation: e.translation, language: e.language, targetLanguage: e.targetLanguage,
+        typed: Boolean(e.typed), markedWrong: Boolean(e.markedWrong), flags: e.flags || [], at: e.at || null }
+      : { text: e.text })),
+    prescription: written.prescription.map(({ name, dose, slots, food, days }) => ({ name, dose, slots, food, days })),
+    notes: written.text,
+    safety: checkPrescription(written.prescription, visitEnglish()),
+    consent: state.consent ? { time: state.consent.time, byCaregiver: state.consent.byCaregiver, method: state.consent.method } : null,
+    summary: null,
+  };
+  return saveVisit(visit) ? visit.id : null;
 }
 
 // End-of-conversation summary: safety notes and checked doses first, then
@@ -1763,9 +2285,12 @@ function renderSummary() {
   stats.className = 'summary-stats';
   stats.innerHTML = `<b class="count">${spoken.length}</b> `;
   stats.append(`${spoken.length === 1 ? 'message' : 'messages'} interpreted${state.b ? ` · ${LANGS[state.a.language].name} ↔ ${LANGS[state.b.language].name}` : ''}${wrong ? ` · ${wrong} marked wrong and repeated` : ''}`);
+  const written = getNotes();
   $('agent-summary').replaceChildren(stats, ...[
+    section('💊 Prescription', written.prescription.map((r) => `${r.name}${r.summary ? ` · ${r.summary}` : ''}`), 'rx'),
     section('Safety notes for the doctor', notes, 'alert'),
     section('Medicines and doses (checked by back-translation)', doses, 'ok'),
+    section('✍️ Doctor’s notes', written.text ? written.text.split(/\n+/).filter(Boolean) : [], 'notes'),
   ].filter(Boolean));
   motion.summaryIn();
 }
@@ -1787,6 +2312,12 @@ function transcriptText() {
     if (entry.verified) lines.push(`  Dose verified by back-translation${entry.verified === true ? '' : `: ${entry.verified}`}`);
     if (entry.flags?.length) lines.push(`  Safety notes: ${entry.flags.join('; ')}`);
   }
+  const written = getNotes();
+  if (written.prescription.length) {
+    lines.push('', 'Prescription');
+    written.prescription.forEach((r, i) => lines.push(`  ${i + 1}. ${r.name}${r.dose ? `, ${r.dose}` : ''}${r.slots.length ? `, ${r.slots.join(' + ')}` : ''}${r.food ? `, ${r.food} food` : ''}${r.days ? `, ${r.days} days` : ''}`));
+  }
+  if (written.text) lines.push('', 'Doctor’s notes', ...written.text.split('\n').map((l) => `  ${l}`));
   return lines.join('\n');
 }
 
@@ -1806,6 +2337,9 @@ function saveEdit() {
 
 async function init() {
   initLanding();
+  initHood();
+  initNotes({ medicines: MEDICINES, asciiDigits, safety: (rows) => checkPrescription(rows, visitEnglish()), startDictation, finishDictation, toEnglish,
+    level: () => Math.max(micLevel, Math.min(1, outputLevel() * 4)), paused: () => state.paused && !dictation });
   const options = () => Object.keys(LANGS).map((code) => new Option(languageLabel(code), code));
   $('doctor-language').replaceChildren(...options());
   $('doctor-language').addEventListener('change', () => {
@@ -1870,6 +2404,20 @@ async function init() {
   }
 
   $('start-saathi').addEventListener('click', () => startAgent());
+  addEventListener('pagehide', saveLive);
+  showStatusLine();
+  initResilience({
+    onError: (message) => hood('fallback', `Unexpected error caught: ${message.slice(0, 80)}`, { tone: 'warn' }),
+    // "Continue": get the conversation moving again from where it was.
+    onContinue: () => {
+      showError('');
+      if (state.phase !== 'live') return;
+      if (state.inflight) endInflight();
+      if (!state.pending && !state.speaking && !state.armed && !state.composerSide) openTurn(state.turn || 'a');
+      else { idleOrb(); renderTalk(); }
+    },
+  });
+  offerResume();
   let sampleBusy = false;
   for (const button of $('voice-switch').querySelectorAll('button')) {
     button.addEventListener('click', async () => {

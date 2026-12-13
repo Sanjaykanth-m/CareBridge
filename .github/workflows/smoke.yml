@@ -49,11 +49,17 @@ jobs:
                        "/speech-output-worker.js", "/spoken-audio.js", "/transcript-quality.js",
                        "/recording-worklet.js", "/long-turn.js", "/conversation-summary.js",
                        "/visit-summary-export.js", "/agent.js", "/live-listener.js",
-                       "/landing-motion.js", "/live-stream.js", "/live-motion.js", "/vendor/gsap.min.js", "/vendor/lenis.min.js"):
+                       "/landing-motion.js", "/live-stream.js", "/live-motion.js", "/vendor/gsap.min.js", "/vendor/lenis.min.js",
+                       "/hood.js", "/resilience.js", "/clinical.js", "/term-lock.js", "/notes.js", "/preflight.js",
+                       "/visit.js", "/visit-store.js", "/data/medicines.js", "/home-story.js"):
               assert read(path, "text/javascript").strip(), path
           assert read("/styles.css", "text/css").strip()
           assert read("/agent.css", "text/css").strip()
           assert b"<title>CareBridge" in read("/agent.html", "text/html")
+          assert read("/visit.html", "text/html").strip() and read("/status.html", "text/html").strip()
+          assert read("/visit.css", "text/css").strip()
+          status = json.loads(read("/api/status", "application/json"))
+          assert status["sarvam"]["ok"] is False and status["azure"]["translate"]["error"] == "not_configured"
           assert json.loads(read("/health", "application/json"))["ok"] is True
           config = json.loads(read("/api/config", "application/json"))
           assert config["live"] is False

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CareBridge · System status</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { --ink: #192e2a; --muted: #4e625b; --line: #dce4db; --ok: #1d7a55; --bad: #c0392b; --warn: #a64f00; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: linear-gradient(180deg, #fbf7ef, #eef5ef); min-height: 100vh; }
+    main { max-width: 720px; margin: 0 auto; padding: 28px 18px 60px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 26px; }
+    a { color: var(--ok); font-weight: 700; }
+    .summary { padding: 16px 18px; border-radius: 18px; font-weight: 800; font-size: 17px; margin-bottom: 16px; background: #fff; border: 1px solid var(--line); }
+    .summary.ok { border-color: #9fd5bd; background: #effaf4; color: var(--ok); }
+    .summary.warn { border-color: #f0b46a; background: #fff6ea; color: var(--warn); }
+    .summary.bad { border-color: #efb1aa; background: #fff0ee; color: var(--bad); }
+    section { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 6px 4px; margin-bottom: 14px; }
+    h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 14px 4px; }
+    .row { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center; padding: 10px 14px; border-top: 1px solid #f0f3ef; }
+    .row:first-of-type { border-top: 0; }
+    .row small { display: block; color: var(--muted); font-size: 12.5px; }
+    .dot { width: 14px; height: 14px; border-radius: 50%; background: #c9d2cb; margin: auto; }
+    .ok .dot { background: var(--ok); box-shadow: 0 0 0 4px #1d7a5522; }
+    .bad .dot { background: var(--bad); box-shadow: 0 0 0 4px #c0392b22; }
+    .warn .dot { background: #e08a1e; box-shadow: 0 0 0 4px #e08a1e22; }
+    .val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; text-align: right; }
+    button { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+    .foot { color: var(--muted); font-size: 12.5px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>System status</h1>
+    <a href="agent.html">← Back to Saathi</a>
+  </header>
+  <div class="summary" id="summary">Checking…</div>
+  <section aria-labelledby="h-services"><h2 id="h-services">Voice services</h2><div id="services"></div></section>
+  <section aria-labelledby="h-device"><h2 id="h-device">This device</h2><div id="device"></div></section>
+  <section aria-labelledby="h-server"><h2 id="h-server">Server</h2><div id="server"></div></section>
+  <p class="foot"><button type="button" id="again">↻ Check again</button> &nbsp; Live checks use a tiny real request and are reused for one minute.</p>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+function row(parent, state, title, note, value = '') {
+  const el = document.createElement('div');
+  el.className = `row ${state}`;
+  el.innerHTML = '<span class="dot" aria-hidden="true"></span><span><b></b><small></small></span><span class="val"></span>';
+  el.querySelector('b').textContent = title;
+  el.querySelector('small').textContent = note;
+  el.querySelector('.val').textContent = value;
+  el.setAttribute('aria-label', `${title}: ${state === 'ok' ? 'working' : state === 'warn' ? 'needs attention' : 'not working'}. ${note}`);
+  parent.append(el);
+  return state;
+}
+const ms = (check) => (check?.ms != null ? `${check.ms} ms` : '');
+
+async function run() {
+  for (const id of ['services', 'device', 'server']) $(id).replaceChildren();
+  $('summary').className = 'summary';
+  $('summary').textContent = 'Checking…';
+  const states = [];
+
+  // Network round trip to our server.
+  const t = performance.now();
+  let status = null;
+  try { await fetch('/healthz', { cache: 'no-store' }); } catch { /* shown below */ }
+  const rtt = Math.round(performance.now() - t);
+  try { status = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()); } catch { status = null; }
+
+  if (!status) {
+    states.push(row($('services'), 'bad', 'Server', 'Cannot reach the CareBridge server. Check the Wi-Fi.'));
+  } else {
+    states.push(row($('services'), status.sarvam.ok ? 'ok' : 'bad', 'Sarvam (main)', status.sarvam.ok ? 'Listening, translation and voice' : `Not answering (${status.sarvam.error}). The backup takes over.`, ms(status.sarvam)));
+    const az = status.azure;
+    const azOk = az.translate.ok && az.speech.ok;
+    const azSet = az.translate.error !== 'not_configured';
+    states.push(row($('services'), azOk ? 'ok' : azSet ? 'bad' : 'warn', 'Microsoft Azure (backup)', azOk ? 'Ready to take over if Sarvam fails' : azSet ? 'Backup not answering' : 'Not set up: browser voice and typing are the backup', ms(az.translate)));
+    const tripped = Object.entries(status.breakers).filter(([, v]) => v !== 'normal');
+    row($('services'), tripped.length ? 'warn' : 'ok', 'Automatic switching', tripped.length ? tripped.map(([k, v]) => `${k}: ${v}`).join(' · ') : 'All steps on the main service');
+  }
+
+  // This device.
+  states.push(row($('device'), navigator.onLine && rtt < 1500 ? 'ok' : navigator.onLine ? 'warn' : 'bad', 'Network', navigator.onLine ? (rtt < 1500 ? 'Good connection' : 'Slow connection: turns may take longer') : 'Offline', `${rtt} ms`));
+  let mic = 'unknown';
+  try { mic = (await navigator.permissions.query({ name: 'microphone' })).state; } catch { /* Safari */ }
+  states.push(row($('device'), !window.isSecureContext ? 'bad' : mic === 'denied' ? 'bad' : 'ok', 'Microphone',
+    !window.isSecureContext ? 'Needs the https:// link' : mic === 'denied' ? 'Blocked: allow it in the browser settings' : mic === 'granted' ? 'Allowed' : 'Will ask when the visit starts'));
+  let outages = [];
+  try { if (sessionStorage.getItem('carebridge-demo') === '1') outages = JSON.parse(localStorage.getItem('carebridge-outage') || '[]'); } catch { /* none */ }
+  states.push(row($('device'), outages.length ? 'warn' : 'ok', 'Demo outage switches', outages.length ? `ON in this browser: ${outages.join(', ')}. Turn off in ⚙ before a real visit.` : 'All off'));
+  row($('device'), 'wakeLock' in navigator ? 'ok' : 'warn', 'Screen stays on', 'wakeLock' in navigator ? 'Supported' : 'Not supported here: keep the screen awake by hand');
+
+  // Server.
+  if (status) {
+    const up = status.uptimeSeconds;
+    row($('server'), 'ok', 'Version', `Running for ${up < 120 ? `${up} s (just woke up or restarted)` : `${Math.round(up / 60)} min`}`, status.version);
+    row($('server'), status.keepAwake ? 'ok' : 'warn', 'Keep-awake', status.keepAwake ? 'Pings itself every 10 min so it never sleeps' : 'Off (local run)');
+    row($('server'), 'ok', 'Since start', `${status.stats.retries} quiet retries · ${status.stats.backupTranslations} backup translations · ${status.stats.lockedTerms} locked terms`);
+  }
+
+  const worst = states.includes('bad') ? 'bad' : states.includes('warn') ? 'warn' : 'ok';
+  $('summary').className = `summary ${worst}`;
+  $('summary').textContent = worst === 'ok' ? '✓ Ready for a visit' : worst === 'warn' ? '⚠ Ready, with notes below' : '✕ Not ready: see what is red below';
+}
+$('again').addEventListener('click', run);
+run();
+</script>
+</body>
+</html>

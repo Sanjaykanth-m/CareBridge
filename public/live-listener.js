@@ -64,7 +64,21 @@ export class LiveListener {
     this.hangoverFrames = Math.round(silenceMs / 20);
     this.muted = false;
     this.reset();
-    this.noiseFloor = 0.004;
+    // Start from the room noise measured in the pre-flight check, so the first
+    // words in a noisy room are not mistaken for speech (and quiet rooms stay sensitive).
+    const measured = Number(globalThis.sessionStorage?.getItem('carebridge-noise'));
+    this.noiseFloor = Number.isFinite(measured) && measured > 0 ? Math.min(0.03, Math.max(0.003, measured * 0.5)) : 0.004;
+    this.mutedLevels = [];
+  }
+
+  // While Saathi speaks the microphone is muted; a loud signal in that time
+  // means the speaker is feeding back into the microphone.
+  takeMutedLevel() {
+    const levels = this.mutedLevels;
+    this.mutedLevels = [];
+    if (levels.length < 25) return null;
+    levels.sort((a, b) => a - b);
+    return levels[Math.floor(levels.length / 2)];
   }
 
   reset() {
@@ -75,11 +89,12 @@ export class LiveListener {
     this.speech = null;
   }
 
-  async start() {
+  // `context` may be made earlier, inside the user's tap, so Safari lets it play.
+  async start(context = null) {
     if (!navigator.mediaDevices?.getUserMedia || !globalThis.AudioContext) {
       throw new Error('The microphone needs a supported browser on HTTPS or localhost.');
     }
-    const context = new AudioContext();
+    context ||= new AudioContext();
     this.context = context;
     const resumed = context.resume().catch(() => {});
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -140,7 +155,10 @@ export class LiveListener {
   handleFrame(frame) {
     const rms = frameRms(frame);
     this.onLevel(this.muted ? 0 : rms);
-    if (this.muted) return;
+    if (this.muted) {
+      if (this.mutedLevels.length < 3000) this.mutedLevels.push(rms);
+      return;
+    }
     this.onFrame(frame);
     const startLevel = Math.max(0.012, this.noiseFloor * 3.5);
     const keepLevel = Math.max(0.007, this.noiseFloor * 2.2);

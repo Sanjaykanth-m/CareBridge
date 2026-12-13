@@ -135,7 +135,8 @@ function init() {
     });
     gsap.from('.story-numbers .num', { y: 50, opacity: 0, stagger: 0.12, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.story-numbers', start: 'top 80%', once: true } });
 
-    gsap.from('.story-features .f', { y: 50, opacity: 0, stagger: 0.07, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.bento', start: 'top 80%', once: true } });
+    gsap.from('.story-features .hl-item', { y: 40, opacity: 0, stagger: 0.09, duration: 0.8, ease: 'power3.out', scrollTrigger: { trigger: '.hl-wrap', start: 'top 80%', once: true } });
+    gsap.from('.hl-stage', { y: 60, opacity: 0, scale: 0.96, duration: 1, ease: 'power3.out', scrollTrigger: { trigger: '.hl-wrap', start: 'top 80%', once: true } });
     gsap.from('.privacy-card', { y: 60, opacity: 0, scale: 0.96, duration: 0.9, ease: 'power3.out', scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
     gsap.from('.privacy-points li', { x: -24, opacity: 0, stagger: 0.12, duration: 0.6, delay: 0.3, ease: 'power2.out', scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
     gsap.fromTo('.lock path', { y: -6 }, { y: 0, duration: 0.6, ease: 'bounce.out', delay: 0.6, scrollTrigger: { trigger: '.story-privacy', start: 'top 75%', once: true } });
@@ -156,3 +157,22 @@ function init() {
 // After load, so fonts and layout are final before pinned sections are measured.
 if (document.readyState === 'complete') init();
 else window.addEventListener('load', init, { once: true });
+
+// Highlights: one topic open at a time; the picture on the right follows it.
+{
+  const list = document.getElementById('hl-list');
+  if (list) {
+    const open = (item) => {
+      list.querySelectorAll('.hl-item').forEach((other) => {
+        const on = other === item;
+        other.classList.toggle('open', on);
+        other.querySelector('.hl-head').setAttribute('aria-expanded', String(on));
+      });
+      document.querySelectorAll('.hl-scene').forEach((scene) => scene.classList.toggle('on', scene.dataset.scene === item.dataset.hl));
+    };
+    list.addEventListener('click', (event) => {
+      const head = event.target.closest('.hl-head');
+      if (head) open(head.closest('.hl-item'));
+    });
+  }
+}
